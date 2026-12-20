@@ -1,0 +1,18 @@
+-- Comparing rates: Simpson's paradox. Try: canon check --why rates.cn
+-- Within each department women are admitted more often than men, yet over all
+-- applicants men are: women mostly apply to the department that admits few.
+man: the applicant is a man
+adm: the applicant is admitted
+easy: the applicant applied to the easy department
+prem MenEasy: chance (adm given man and easy) = 62%
+prem MenHard: chance (adm given man and not easy) = 6%
+prem WomenEasy: chance (adm given not man and easy) = 82%
+prem WomenHard: chance (adm given not man and not easy) = 7%
+prem MenApply: chance (easy given man) = 90%
+  "Nine in ten male applicants chose the easy department."
+prem WomenApply: chance (easy given not man) = 10%
+clm EasyDepartment: chance (adm given man and easy) < chance (adm given not man and easy)
+clm HardDepartment: chance (adm given man and not easy) < chance (adm given not man and not easy)
+clm OverallMen: chance (adm given man) = 56.4%
+clm Overall: chance (adm given not man) < chance (adm given man)
+rfte Opposite: chance (adm given man) < chance (adm given not man)

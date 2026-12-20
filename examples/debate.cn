@@ -1,0 +1,14 @@
+-- Objections, replies, and who wins. Try: canon check --why --fix debate.cn
+lane: the city opened a bus lane
+faster: commutes got faster
+keep: the city should keep the lane
+roadworks: roadworks ending explains the faster commutes
+prem Lane: lane
+prem Faster: faster
+rule Keep: lane and faster => keep
+unl Keep: roadworks
+obj Critic: roadworks
+obj Reply: not roadworks
+qstn Open: keep
+pref Reply over Critic
+clm Settled: keep

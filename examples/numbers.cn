@@ -1,0 +1,12 @@
+-- Numbers: words with values, worked out by computation.
+num start: the year work starts
+num deadline: the deadline year
+late: the project is late
+num review: the review year
+prem Start: start = 2029
+prem Gap: deadline = start + 5
+prem Rule: 2033 < deadline => late
+clm Late: late
+rfte Early: deadline < 2034
+prem Before: review + 2 <= deadline
+clm ReviewBy: review <= 2032

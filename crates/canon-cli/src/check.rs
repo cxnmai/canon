@@ -1,0 +1,120 @@
+//! `canon check`: one line per goal with its verdict. Flags add
+//! what depends on the verdict: `--why`, `--fix`, `--questions`, `--proof`.
+//! Each part is computed only when its flag asks for it.
+
+use crate::load::{Kindof, Loaded};
+use crate::style::{Paint, Style, pad};
+use crate::{deductive, weighed};
+use std::fmt::Write;
+
+#[derive(Clone, Copy, Default)]
+pub struct Flags {
+  pub why: bool,
+  pub fix: bool,
+  pub questions: bool,
+  pub proof: bool,
+  /// Colour for the terminal; plain by default.
+  pub style: Style,
+}
+
+impl Flags {
+  pub fn all() -> Self {
+    Flags {
+      why: true,
+      fix: true,
+      questions: true,
+      proof: true,
+      style: Style::PLAIN,
+    }
+  }
+
+  fn count(self) -> usize {
+    [self.why, self.fix, self.questions, self.proof]
+      .iter()
+      .filter(|b| **b)
+      .count()
+  }
+}
+
+/// One goal under one combination of readings.
+#[derive(Default)]
+pub struct Row {
+  /// `Label` or `Label [Reading, …]`.
+  pub head: String,
+  pub verdict: &'static str,
+  /// Shown after the verdict: how sure a proved goal is.
+  pub sure: String,
+  /// The premises contradict each other: `sure` is a warning, not a confidence.
+  pub contradictory: bool,
+  /// The claim, in English when the file gives meanings.
+  pub claim: String,
+  /// Set when a `clm`/`rfte` expectation failed: what was expected.
+  pub failed: Option<String>,
+  /// Shown whatever the flags: findings that void the verdict.
+  pub always: Vec<String>,
+  pub why: Vec<String>,
+  pub fix: Vec<String>,
+  pub questions: Vec<String>,
+  pub proof: Vec<String>,
+}
+
+/// Check every goal of `f`; print one row each, plus the parts `flags` ask
+/// for. Returns whether every expectation held.
+pub fn check(f: &mut Loaded, flags: Flags, out: &mut String) -> Result<bool, String> {
+  let mut rows: Vec<Row> = Vec::new();
+  for i in 0..f.entries.len() {
+    let Kindof::Goal(g) = &f.entries[i].kind else {
+      continue;
+    };
+    if g.weighed {
+      rows.extend(weighed::run(f, i, flags)?);
+    } else {
+      rows.extend(deductive::run(f, i, flags)?);
+    }
+  }
+  let head_w = rows.iter().map(|r| r.head.len()).max().unwrap_or(0);
+  let verdict_w = rows
+    .iter()
+    .map(|r| r.verdict.len() + r.sure.len())
+    .max()
+    .unwrap_or(0);
+  let labelled = flags.count() > 1;
+  let st = flags.style;
+  for r in &rows {
+    let mark = match &r.failed {
+      Some(want) => format!("   {}", st.paint(&format!("✗ {want}"), Paint::Fail)),
+      None => String::new(),
+    };
+    let tail = st.paint(&r.sure, if r.contradictory { Paint::Warn } else { Paint::Dim });
+    let verdict = format!("{}{tail}", st.verdict(r.verdict));
+    let head = pad(&st.paint(&r.head, Paint::Label), head_w);
+    writeln!(out, "{head}  {}  {}{mark}", pad(&verdict, verdict_w), r.claim).ok();
+    let mut any = false;
+    for line in &r.always {
+      writeln!(out, "  {}", st.paint(line, Paint::Warn)).ok();
+      any = true;
+    }
+    for (on, name, lines) in [
+      (flags.why, "Why", &r.why),
+      (flags.fix, "Fix", &r.fix),
+      (flags.questions, "Questions", &r.questions),
+      (flags.proof, "Proof", &r.proof),
+    ] {
+      if !on || lines.is_empty() {
+        continue;
+      }
+      any = true;
+      if labelled {
+        writeln!(out, "  {}", st.paint(&format!("{name}:"), Paint::Heading)).ok();
+      }
+      let pad = if labelled { "    " } else { "  " };
+      for line in lines {
+        writeln!(out, "{pad}{line}").ok();
+      }
+    }
+    if any {
+      writeln!(out).ok();
+    }
+  }
+  Ok(rows.iter().all(|r| r.failed.is_none()))
+}

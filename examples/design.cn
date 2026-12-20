@@ -1,0 +1,13 @@
+-- An exception about one thing, not the whole rule. Try: canon check --why design.cn
+'thing watch: Paley's watch
+'thing eye: the eye
+'thing -> bool complex: is intricately ordered
+'thing -> bool designed: was designed
+'thing -> bool grew: grew by itself, without a maker
+prem Watch: complex watch
+prem Eye: complex eye
+prem Grew: grew eye
+rule Design: every x. complex x => designed x
+unl Design: grew x                          -- `x` is the rule's own variable
+clm WatchMade: designed watch               -- the exception does not touch the watch
+rfte EyeMade: designed eye                  -- ... but it defeats the rule for the eye

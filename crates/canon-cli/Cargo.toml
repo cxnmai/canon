@@ -1,0 +1,22 @@
+[package]
+name = "canon-cli"
+version = "0.0.0"
+description = "The `canon` command: read, lint and check .cn files, and the language docs"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "canon"
+path = "src/main.rs"
+
+[dependencies]
+canon-argue = { path = "../canon-argue" }
+canon-audit = { path = "../canon-audit" }
+canon-kernel = { path = "../canon-kernel" }
+canon-logic = { path = "../canon-logic" }
+canon-syntax = { path = "../canon-syntax" }
+
+[lints]
+workspace = true

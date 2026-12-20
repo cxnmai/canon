@@ -1,0 +1,18 @@
+# Canon for Helix. Add this to ~/.config/helix/languages.toml, with `path`
+# pointing at this repository's editors/tree-sitter-canon, then run
+#   hx --grammar build
+# and link the queries:
+#   mkdir -p ~/.config/helix/runtime/queries
+#   ln -s "$PWD/editors/tree-sitter-canon/queries" ~/.config/helix/runtime/queries/canon
+
+[[language]]
+name = "canon"
+scope = "source.canon"
+file-types = ["cn"]
+comment-token = "--"
+indent = { tab-width = 2, unit = "  " }
+roots = []
+
+[[grammar]]
+name = "canon"
+source = { path = "/path/to/canon/editors/tree-sitter-canon" }

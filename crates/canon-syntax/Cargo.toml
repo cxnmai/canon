@@ -1,0 +1,16 @@
+[package]
+name = "canon-syntax"
+version = "0.0.0"
+description = "Canon core notation: an unambiguous, exactly re-parseable notation for kernel terms (untrusted)"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+canon-kernel = { path = "../canon-kernel" }
+num-bigint = "0.5.1"
+num-traits = "0.2.19"
+
+[lints]
+workspace = true

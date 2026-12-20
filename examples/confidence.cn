@@ -1,0 +1,14 @@
+-- How sure the author is. Try: canon check --why confidence.cn
+-- A premise can state how sure you are of it: prem Label (90%): ...
+-- A proved claim then says the least it can be sure of.
+'day d: the day of the trip
+'day -> bool rain: it rains
+'day -> bool wet: the roads are wet
+'day -> bool late: we arrive late
+'day -> bool sunny: the sun comes out
+
+prem Rain (90%): rain d
+prem Roads (95%): every x. rain x => wet x
+prem Traffic: every x. wet x => late x
+prem Sun (50%): sunny d
+clm Late: late d

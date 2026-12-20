@@ -1,0 +1,13 @@
+-- A rule that holds unless something defeats it. Try: canon check --questions presumably.cn
+tutored: our school runs the tutoring programme
+rose: test scores rose
+works: tutoring works at our school
+other: something else explains the rise
+small: the trial was too small
+prem Tutored: tutored
+prem Rose: rose
+rule Works: tutored and rose => works
+unl Works: other
+unl Works: small
+prem Controlled: not other
+clm Benefit: works

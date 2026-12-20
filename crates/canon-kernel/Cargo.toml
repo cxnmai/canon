@@ -1,0 +1,14 @@
+[package]
+name = "canon-kernel"
+version = "0.0.0"
+description = "Trusted LCF-style proof kernel of the Canon language"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The kernel is the trusted computing base: it must have no dependencies.
+[dependencies]
+
+[lints]
+workspace = true

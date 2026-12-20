@@ -1,0 +1,12 @@
+-- A claim that does not follow. Try: canon check --why --fix gap.cn
+'person dana: Dana
+'person -> bool abode: has the right of abode
+'person -> bool excluded: is excluded
+'person -> bool record: has a serious criminal record
+'person -> bool citizen: becomes a citizen
+prem Rule: every p. abode p and not excluded p => citizen p
+  "Anyone with the right of abode who is not excluded becomes a citizen."
+prem Exclusion: every p. record p => excluded p
+prem Abode: abode dana
+prem Clean: not record dana
+rfte Citizen: citizen dana

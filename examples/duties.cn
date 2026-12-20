@@ -1,0 +1,14 @@
+-- Duties and permissions: ought, may, always. Try: canon check --why duties.cn
+'payment p: the payment
+'payment -> bool late: arrives late
+'payment -> bool credited: is credited to the appropriation
+'payment -> bool refunded: is refunded
+prem Credit: every x. not late x => ought credited x
+  "A payment received on time shall be credited to the appropriation."
+prem Refund: every x. late x => may refunded x
+prem Excl: always (every x. refunded x => not credited x)
+prem OnTime: not late p
+prem Broken: not credited p
+clm Duty: ought credited p
+clm NoRefund: ought not refunded p
+rfte Allowed: may refunded p

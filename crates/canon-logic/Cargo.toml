@@ -1,0 +1,19 @@
+[package]
+name = "canon-logic"
+version = "0.0.0"
+description = "Canon core library: the bool theory defined from equality, and derived rules (untrusted; produces kernel theorems)"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+canon-kernel = { path = "../canon-kernel" }
+canon-syntax = { path = "../canon-syntax" }
+num-bigint = "0.5.1"
+num-integer = "0.1.47"
+num-traits = "0.2.19"
+varisat = "0.2"
+
+[lints]
+workspace = true

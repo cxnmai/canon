@@ -1,0 +1,15 @@
+[package]
+name = "canon-argue"
+version = "0.0.0"
+description = "Canon defeasible layer: flat ABA over kernel theorems, grounded semantics"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+canon-kernel = { path = "../canon-kernel" }
+canon-logic = { path = "../canon-logic" }
+
+[lints]
+workspace = true

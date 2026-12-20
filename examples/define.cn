@@ -1,0 +1,6 @@
+-- A word defined from others.
+def neither := \p : bool. \q : bool. not p and not q
+rain: it is raining
+snow: it is snowing
+prem Dry: neither rain snow
+clm NoRain: not rain

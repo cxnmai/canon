@@ -1,0 +1,150 @@
+================================================================================
+Words, with types, meanings and a trailing comment
+================================================================================
+
+-- a comment
+'person dana: Dana's self-made case -- trailing
+num age: Dana's age
+rain
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (comment)
+  (declaration
+    type: (type_variable)
+    name: (identifier)
+    meaning: (meaning))
+  (comment)
+  (declaration
+    type: (primitive_type)
+    name: (identifier)
+    meaning: (meaning))
+  (declaration
+    name: (identifier)))
+
+================================================================================
+A function type
+================================================================================
+
+'person -> 'person -> bool likes: likes
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (declaration
+    type: (function_type
+      (type_variable)
+      (function_type
+        (type_variable)
+        (primitive_type)))
+    name: (identifier)
+    meaning: (meaning)))
+
+================================================================================
+A definition with typed binders
+================================================================================
+
+def neither := \p : bool. \q : bool. not p and not q
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    value: (formula
+      (binder
+        variable: (identifier)
+        type: (primitive_type))
+      (binder
+        variable: (identifier)
+        type: (primitive_type))
+      (identifier)
+      (identifier))))
+
+================================================================================
+A premise with a reading, a confidence and a quote on the next line
+================================================================================
+
+prem Rule [Strict] (90%): every p. abode p => citizen p
+  "Anyone with abode becomes a citizen."
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (premise
+    label: (label)
+    (readings
+      (reading
+        (label)))
+    (confidence
+      (percentage))
+    formula: (formula
+      (binder
+        variable: (identifier))
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier))
+    (quote)))
+
+================================================================================
+Goals, rules, exceptions, objections, preferences
+================================================================================
+
+qstn Q [Strict] from Rule, Abode: chance x. (votes x given teacher x) >= 80.5%
+rule Design: every x. complex x => designed x
+unl Design: grew x
+obj Critic: not designed eye
+pref Critic over Design
+rfte Eye: ought (may paid dana)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (goal
+    label: (label)
+    (readings
+      (reading
+        (label)))
+    (label)
+    (label)
+    formula: (formula
+      (binder
+        variable: (identifier))
+      (parenthesized
+        (formula
+          (identifier)
+          (identifier)
+          (identifier)
+          (identifier)))
+      (percentage)))
+  (rule
+    label: (label)
+    formula: (formula
+      (binder
+        variable: (identifier))
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)))
+  (exception
+    rule: (label)
+    formula: (formula
+      (identifier)
+      (identifier)))
+  (objection
+    label: (label)
+    formula: (formula
+      (identifier)
+      (identifier)))
+  (preference
+    stronger: (label)
+    weaker: (label))
+  (goal
+    label: (label)
+    formula: (formula
+      (parenthesized
+        (formula
+          (identifier)
+          (identifier))))))

@@ -1,0 +1,12 @@
+-- A duty that depends on a rate: ought and chances in one file. Try: canon check --why triage.cn
+sick: the patient has the disease
+pos: the test comes back positive
+treat: the clinic treats the patient
+prem Rare: chance (sick) = 1%
+prem Hit: chance (pos given sick) = 99%
+prem Miss: chance (pos given not sick) = 5%
+prem Rule: chance (sick given pos) > 10% => ought treat
+  "A positive result that is right more than one time in ten is followed up."
+clm Follow: ought treat
+rfte Certain: chance (sick given pos) > 50%
+clm Permitted: may treat

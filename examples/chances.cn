@@ -1,0 +1,10 @@
+-- Chances, and a classic mistake. Try: canon check --why chances.cn
+sick: the patient has the disease
+pos: the test comes back positive
+prem Rare: chance (sick) = 1%
+  "One person in a hundred has the disease."
+prem Hit: chance (pos given sick) = 99%
+prem Miss: chance (pos given not sick) = 5%
+rfte Doom: 50% < chance (sick given pos)
+clm Low: chance (sick given pos) < 20%
+clm Sum: chance (sick) + chance (not sick) = 100%

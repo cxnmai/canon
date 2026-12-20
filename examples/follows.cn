@@ -1,0 +1,7 @@
+-- A claim that follows. Try: canon check --why follows.cn
+'person dana: Dana
+'person -> bool citizen: is a citizen
+'person -> bool voter: votes
+prem Rule: every p. citizen p => voter p
+prem Dana: citizen dana
+clm Votes: voter dana

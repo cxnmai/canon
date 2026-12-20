@@ -1,0 +1,14 @@
+-- From how often something holds in a group to one member. Try: canon check --why groups.cn
+'person ann: Ann
+'person bo: Bo
+'person -> bool teacher: is a teacher
+'person -> bool retired: is retired
+'person -> bool votes: votes
+prem Most: chance x. (votes x given teacher x) = 80%
+  "Four in five teachers vote."
+prem Fewer: chance x. (votes x given teacher x and retired x) = 30%
+prem Ann: teacher ann
+prem Bo: teacher bo and retired bo
+clm AnnVotes: votes ann
+clm BoAbstains: not votes bo
+rfte BoVotes: votes bo

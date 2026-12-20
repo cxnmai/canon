@@ -1,0 +1,2 @@
+# The tree-sitter parser is generated from editors/tree-sitter-canon/grammar.js.
+editors/tree-sitter-canon/src/** linguist-generated

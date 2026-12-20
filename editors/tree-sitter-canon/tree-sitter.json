@@ -1,0 +1,20 @@
+{
+  "grammars": [
+    {
+      "name": "canon",
+      "camelcase": "Canon",
+      "scope": "source.canon",
+      "path": ".",
+      "file-types": ["cn"],
+      "highlights": "queries/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "Canon grammar for tree-sitter",
+    "links": {
+      "repository": "https://github.com/cxnmai/canon"
+    }
+  }
+}

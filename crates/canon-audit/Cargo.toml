@@ -1,0 +1,16 @@
+[package]
+name = "canon-audit"
+version = "0.0.0"
+description = "Canon assumption audit: kernel-certified consistency witnesses and countermodels"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+canon-kernel = { path = "../canon-kernel" }
+canon-logic = { path = "../canon-logic" }
+varisat = "0.2"
+
+[lints]
+workspace = true

@@ -1,0 +1,8 @@
+-- One premise, two readings: the goal is checked under each.
+'person dana: Dana
+'person -> bool abode: has the right of abode
+'person -> bool citizen: becomes a citizen
+prem Rule [Strict]: every p. abode p => citizen p
+prem Rule [Loose]: some p. abode p and citizen p
+prem Abode: abode dana
+qstn Citizen: citizen dana
