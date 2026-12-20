@@ -50,11 +50,9 @@ The binary is `target/release/canon`. To put `canon` on your `PATH` instead:
 cargo install --path crates/canon-cli
 ```
 
-Then start with:
+## Documentation
 
-```sh
-canon docs start
-```
+All documentation is contained within the CLI. Use or point your agent at `canon --help` to navigate it.
 
 ## License
 
