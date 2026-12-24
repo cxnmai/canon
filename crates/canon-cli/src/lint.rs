@@ -377,6 +377,19 @@ fn quote_words(q: &str) -> Vec<String> {
     .collect()
 }
 
+/// Whether the word at `i` belongs to a bound ("no more than 28 days", "not
+/// later than") that the formula says with a comparison.
+fn bounds(words: &[String], i: usize, ops: &BTreeSet<String>) -> bool {
+  matches!(words[i].as_str(), "no" | "not")
+    && words.get(i + 1).is_some_and(|w| {
+      matches!(
+        w.as_str(),
+        "more" | "less" | "fewer" | "later" | "earlier" | "longer" | "older" | "younger" | "over" | "under"
+      )
+    })
+    && (ops.contains("num_le") || ops.contains("num_lt"))
+}
+
 /// Source quotes the formula visibly fails to match: the quote negates,
 /// generalizes, says "some" or states a condition, and the formula has no
 /// operator that could say it; or the quote hedges and the statement is a
@@ -403,8 +416,26 @@ fn quotes(f: &Loaded, out: &mut Vec<String>) -> Result<(), String> {
       ));
     }
     let has = |set: &[&str]| set.iter().all(|o| ops.contains(*o));
+    let mut free = BTreeSet::new();
+    formula.free_vars(&mut free);
+    // What the words of the formula say themselves needs no operator
+    // ("begins to exist" for a word that means that).
+    let said: Vec<String> = free
+      .iter()
+      .filter_map(|(n, _)| f.glosses.0.get(&**n))
+      .flat_map(|g| quote_words(g))
+      .collect();
     for cue in &CUES {
-      let Some(w) = words.iter().find(|w| cue.words.contains(&w.as_str())) else {
+      // `unl` itself says "unless".
+      if matches!(e.kind, Kindof::Unless(..)) && cue.needs == ["imp"] {
+        continue;
+      }
+      let Some(w) = words
+        .iter()
+        .enumerate()
+        .find(|(i, w)| cue.words.contains(&w.as_str()) && !said.contains(w) && !bounds(&words, *i, &ops))
+        .map(|(_, w)| w)
+      else {
         continue;
       };
       if !has(cue.needs) && !cue.alt.iter().any(|a| has(a)) {
@@ -414,10 +445,12 @@ fn quotes(f: &Loaded, out: &mut Vec<String>) -> Result<(), String> {
         ));
       }
     }
-    if matches!(e.kind, Kindof::Premise { .. })
+    // A confidence or a chance says how sure the statement is.
+    if matches!(e.kind, Kindof::Premise { confidence: None, .. })
+      && !f.l.uses_chances(&f.l.unlift(formula))
       && let Some(w) = words
         .iter()
-        .find(|w| HEDGES.contains(&w.as_str()) && !(norm && matches!(w.as_str(), "may" | "should")))
+        .find(|w| HEDGES.contains(&w.as_str()) && !said.contains(w) && !(norm && matches!(w.as_str(), "may" | "should")))
     {
       out.push(format!(
         "line {}: {head}: the source hedges (\"{w}\"), but it is stated as a plain premise. If it can be wrong, make it a `rule`.",

@@ -1144,7 +1144,13 @@ pub fn load(src: &str) -> Result<Loaded, String> {
         .map_err(|e| format!("line {n}: {}", formula_error(e)))
         .and_then(|t| unfold(&t, &abbreviations).map_err(|x| format!("line {n}: {x}")))?;
       if !t.ty().is_bool() {
-        return Err(format!("line {n}: {what} is not a statement (type bool)"));
+        let more = match t.ty().dest_fun() {
+          Some((a, _)) => {
+            format!(": it still needs an argument (type `{}`)", canon_syntax::print_type(a))
+          },
+          _ => String::new(),
+        };
+        return Err(format!("line {n}: {what} is not a statement (type bool){more}"));
       }
       if modal_in_chance(&t) {
         return Err(format!(
@@ -1344,6 +1350,9 @@ pub fn load(src: &str) -> Result<Loaded, String> {
               "line {n}: `pref`: no premise, rule or objection `{label}` declared before this line"
             ));
           }
+        }
+        if stronger == weaker {
+          return Err(format!("line {n}: `pref`: `{stronger}` cannot be stronger than itself"));
         }
         (Kindof::Prefer { stronger, weaker }, None)
       },

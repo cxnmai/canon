@@ -127,14 +127,51 @@ fn split_confidence(head: &str, n: usize) -> Result<(&str, Option<Percent>), Str
   }
 }
 
+/// The keyword of a line that reads as a statement of its own (`prem Rule:
+/// …`), not as part of a formula or a meaning.
+fn starts_statement(line: &str) -> Option<&str> {
+  let (kw, rest) = line.split_once(char::is_whitespace)?;
+  let labelled = match kw {
+    "def" => rest.contains(":="),
+    "pref" => rest.contains(" over "),
+    _ => rest.trim_start().starts_with(|c: char| c.is_uppercase()) && rest.contains(':'),
+  };
+  (KEYWORDS.contains(&kw) && labelled).then_some(kw)
+}
+
+/// A meaning goes inside sentences, so a period at its end is dropped,
+/// unless it belongs to an abbreviation (`Acme Inc.`, `the U.S.`).
+fn meaning(text: &str) -> String {
+  const ABBREVIATIONS: [&str; 10] = ["Inc", "Ltd", "Co", "Corp", "Jr", "Sr", "Bros", "St", "etc", "al"];
+  let text = text.trim();
+  let Some(short) = text.strip_suffix('.') else {
+    return text.to_string();
+  };
+  let last = short.rsplit(' ').next().unwrap_or("");
+  if ABBREVIATIONS.contains(&last) || last.contains('.') || last.chars().count() == 1 {
+    text.to_string()
+  } else {
+    short.to_string()
+  }
+}
+
 /// Split the file into statements: (first line number, statement).
 pub fn statements(src: &str) -> Result<Vec<(usize, Stmt)>, String> {
   let mut joined: Vec<(usize, String)> = Vec::new();
   // A byte order mark (what some editors put first) is not text.
   let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+  // Whether the line so far leaves a quoted source text open.
+  let mut quoted = false;
   for (i, raw) in src.lines().enumerate() {
+    let indented = raw.starts_with(char::is_whitespace);
+    // A quote may go on over the next lines of a statement; a meaning has
+    // no quoted text, so a `"` in it is only a mark (`is 6" long`).
+    let statement = |s: &str| KEYWORDS.contains(&s.split_whitespace().next().unwrap_or(""));
+    if !indented || !joined.last().is_some_and(|(_, s)| statement(s)) {
+      quoted = false;
+    }
+    let open = quoted;
     // A comment starts at `--` outside quoted source text.
-    let mut quoted = false;
     let cut = raw.char_indices().find(|&(k, c)| {
       quoted ^= c == '"';
       !quoted && raw[k..].starts_with("--")
@@ -143,12 +180,18 @@ pub fn statements(src: &str) -> Result<Vec<(usize, Stmt)>, String> {
     if line.trim().is_empty() {
       continue;
     }
-    if line.starts_with(char::is_whitespace) {
-      let Some(last) = joined.last_mut() else {
+    if indented {
+      let Some((first, last)) = joined.last_mut() else {
         return Err(format!("line {}: continuation with nothing to continue", i + 1));
       };
-      last.1.push(' ');
-      last.1.push_str(line.trim());
+      if !open && let Some(kw) = starts_statement(line.trim()) {
+        return Err(format!(
+          "line {}: this `{kw}` line is indented, so it would continue line {first}; start it at the beginning of the line",
+          i + 1
+        ));
+      }
+      last.push(' ');
+      last.push_str(line.trim());
     } else {
       joined.push((i + 1, line.trim().to_string()));
     }
@@ -243,7 +286,7 @@ pub fn statements(src: &str) -> Result<Vec<(usize, Stmt)>, String> {
         // `<type> name[: meaning]`: a type starts with `'`, `(`, `bool` or `num`.
         _ if s.starts_with('\'') || s.starts_with('(') || kw == "bool" || kw == "num" => {
           let (head, gloss) = match s.split_once(':') {
-            Some((h, g)) => (h.trim(), Some(g.trim().to_string())),
+            Some((h, g)) => (h.trim(), Some(meaning(g))),
             None => (s.trim(), None),
           };
           let bad = || format!("line {n}: expected `<type> name: meaning`, e.g. `'p -> bool citizen: becomes a citizen`");
@@ -260,7 +303,7 @@ pub fn statements(src: &str) -> Result<Vec<(usize, Stmt)>, String> {
         // `name: meaning` with no type: a statement (`bool`).
         _ if is_word_name(s.split_once(':').map_or(s.as_str(), |(h, _)| h).trim()) => {
           let (name, gloss) = match s.split_once(':') {
-            Some((h, g)) => (h.trim(), Some(g.trim().to_string())),
+            Some((h, g)) => (h.trim(), Some(meaning(g))),
             None => (s.trim(), None),
           };
           if gloss.as_deref() == Some("") {

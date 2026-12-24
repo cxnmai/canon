@@ -1,7 +1,7 @@
 //! Lexer and Pratt parser for core notation.
 
 use crate::{Assoc, Notation, instance_from_args};
-use canon_kernel::{Term, Theory, Type};
+use canon_kernel::{Term, Theory, Type, View};
 use num_bigint::BigUint;
 use std::fmt;
 
@@ -27,6 +27,99 @@ enum Tok {
   Num(String),
   /// A percentage literal.
   Pct(crate::Percent),
+}
+
+/// Letters to add, drop, change or swap with the next to turn `a` into `b`.
+fn distance(a: &str, b: &str) -> usize {
+  let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+  let mut d = vec![vec![0; b.len() + 1]; a.len() + 1];
+  for i in 0..=a.len() {
+    for j in 0..=b.len() {
+      d[i][j] = if i == 0 || j == 0 {
+        i + j
+      } else {
+        let change = d[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
+        let mut best = change.min(d[i - 1][j] + 1).min(d[i][j - 1] + 1);
+        if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+          best = best.min(d[i - 2][j - 2] + 1);
+        }
+        best
+      };
+    }
+  }
+  d[a.len()][b.len()]
+}
+
+/// What a word common in other notations is called here.
+fn spelling(word: &str) -> Option<&'static str> {
+  Some(match word {
+    "forall" | "all" | "each" | "any" => "write `every x. …`",
+    "exists" => "write `some x. …`",
+    "no" => "write `not (some x. …)`",
+    "if" | "then" | "implies" => "write `a => b` for `if a then b`",
+    "iff" => "write `a = b` for `a if and only if b`",
+    "xor" => "write `not (a = b)` for `either a or b, not both`",
+    "because" | "since" | "therefore" => "a reason is a premise of its own, and what it supports a goal",
+    "unless" => "write a `rule` and give its exceptions with `unl`",
+    "true" => "write `T`",
+    "false" => "write `F`",
+    _ => return None,
+  })
+}
+
+/// The symbol a user writes for a built-in constant.
+fn symbol(c: &str) -> &str {
+  match c {
+    "imp" => "=>",
+    "num_add" => "+",
+    "num_mul" => "*",
+    "num_le" => "<=",
+    "num_lt" => "<",
+    _ => c,
+  }
+}
+
+/// The word a term starts with and the number of arguments it has.
+fn head(t: &Term) -> (Option<String>, usize) {
+  let (mut t, mut n) = (t, 0);
+  while let Some((f, _)) = t.dest_comb() {
+    t = f;
+    n += 1;
+  }
+  match t.view() {
+    View::Free(w, _) => (Some(w.to_string()), n),
+    View::Const(w, _) if !w.contains("num_") => (Some(w.to_string()), n),
+    _ => (None, n),
+  }
+}
+
+/// What a term is, for an error message: "`tall ann` is a statement".
+fn what(t: &Term) -> String {
+  let subject = match head(t) {
+    (Some(w), 0) => format!("`{w}`"),
+    (Some(w), _) => format!("`{w} …`"),
+    (None, _) => "this".to_string(),
+  };
+  let ty = t.ty();
+  if ty.is_bool() {
+    return format!("{subject} is a statement");
+  }
+  match ty.dest_fun() {
+    Some((a, _)) => format!("{subject} still needs {}", kind(a)),
+    None => format!("{subject} is {}", kind(ty)),
+  }
+}
+
+/// "a statement", "a number", "a 'person".
+fn kind(ty: &Type) -> String {
+  if ty.is_bool() {
+    return "a statement".into();
+  }
+  match crate::print_type(ty).as_str() {
+    "num" => "a number".into(),
+    t if ty.dest_fun().is_some() => format!("a word of type `{t}`"),
+    t => format!("a {t}"),
+  }
 }
 
 const PUNCT: [&str; 8] = ["::", "->", "(", ")", ":", ".", "\\", "λ"];
@@ -95,9 +188,27 @@ fn lex(src: &str, nota: &Notation) -> Result<Vec<(Tok, usize)>, ParseError> {
       out.push((Tok::Sym((*s).into()), i));
       i += s.len();
     } else {
+      let hint = match c {
+        '&' | '∧' => "; write `and`",
+        '|' | '∨' => "; write `or`",
+        '~' | '!' | '¬' if rest.starts_with("!=") => "; write `not (a = b)`",
+        '~' | '!' | '¬' => "; write `not`",
+        '≠' => "; write `not (a = b)`",
+        '→' | '⇒' => "; write `=>`",
+        '↔' | '⇔' => "; write `=` between two statements",
+        '∀' => "; write `every x. …`",
+        '∃' => "; write `some x. …`",
+        '≤' => "; write `<=`",
+        '≥' => "; write `>=`",
+        '-' | '−' => "; there is no subtraction: write `a = b + c` for `a - b = c`",
+        '/' => "; there is no division: write `a = b * c` for `a / b = c`",
+        ',' => "; arguments are written with spaces: `likes ann bo`",
+        '[' | '{' => "; group with `(` and `)`",
+        _ => "",
+      };
       return Err(ParseError {
         pos: i,
-        msg: format!("unexpected character {c:?}"),
+        msg: format!("unexpected character {c:?}{hint}"),
       });
     }
   }
@@ -203,6 +314,30 @@ impl<'a> Parser<'a> {
 
   fn kernel<T>(&self, r: Result<T, canon_kernel::KernelError>) -> R<T> {
     r.or_else(|e| self.err(format!("ill-formed term: {e:?}")))
+  }
+
+  /// `f x`, or why `f` does not take `x`.
+  fn apply(&self, f: &Term, x: &Term) -> R<Term> {
+    if let Ok(t) = Term::comb(f, x) {
+      return Ok(t);
+    }
+    let (word, given) = head(f);
+    let word = word.map_or("this".to_string(), |w| format!("`{w}`"));
+    self.err(match f.ty().dest_fun() {
+      Some((a, _)) if a != x.ty() => format!(
+        "{word} takes {}{}, but {}",
+        kind(a),
+        if given > 0 {
+          format!(" as argument {}", given + 1)
+        } else {
+          String::new()
+        },
+        what(x)
+      ),
+      None if given == 0 => format!("{}, so it takes no argument", what(f)),
+      None => format!("{word} takes {given} argument{}, and here has more", if given == 1 { "" } else { "s" }),
+      Some(_) => "the term is nested too deeply".to_string(),
+    })
   }
 
   fn is_sym(&self, s: &str) -> bool {
@@ -319,13 +454,33 @@ impl<'a> Parser<'a> {
     };
     let tys: Vec<&Type> = args.iter().map(Term::ty).collect();
     let Some(inst) = instance_from_args(generic, &tys) else {
-      return self.err(format!("argument types do not fit {c}, or do not determine its type"));
+      return self.err(self.misfit(c, args));
     };
     let mut t = self.kernel(Term::constant(c, inst))?;
     for a in args {
-      t = self.kernel(Term::comb(&t, a))?;
+      t = self.apply(&t, a)?;
     }
     Ok(t)
+  }
+
+  /// Why the operands `args` do not go with the operator `c`.
+  fn misfit(&self, c: &str, args: &[Term]) -> String {
+    let sym = symbol(c);
+    if let (true, [a, b]) = (c == "=", args) {
+      return format!("`=` joins two of the same kind, but {} and {}", what(a), what(b));
+    }
+    let wants = |ok: fn(&Type) -> bool| args.iter().find(|a| !ok(a.ty()));
+    let odd = if matches!(c, "and" | "or" | "imp" | "not") {
+      wants(Type::is_bool).map(|a| ("statements", a))
+    } else if c.starts_with("num_") {
+      wants(|t| crate::print_type(t) == "num").map(|a| ("numbers", a))
+    } else {
+      None
+    };
+    match odd {
+      Some((kinds, a)) => format!("`{sym}` is for {kinds}, but {}", what(a)),
+      None => format!("argument types do not fit `{sym}`, or do not determine its type"),
+    }
   }
 
   /// `x1 … xn : ty. body`, or `x1 … xn. body` when the body fixes the type.
@@ -421,13 +576,9 @@ impl<'a> Parser<'a> {
       self.bound.clear();
       self.pending.clear();
       self.stop = None;
-      let outcome = self.expr(0).and_then(|t| {
-        if self.pos == self.toks.len() {
-          Ok(t)
-        } else {
-          self.err("unexpected input after the term")
-        }
-      });
+      let outcome = self
+        .expr(0)
+        .and_then(|t| if self.pos == self.toks.len() { Ok(t) } else { self.err(self.trailing()) });
       match (outcome, self.stop.take()) {
         (Ok(t), _) => {
           fits.push((t, self.choices.iter().map(|c| c.chosen).collect()));
@@ -565,6 +716,16 @@ impl<'a> Parser<'a> {
         return self.apply_notation(&c, &[arg]);
       }
     }
+    // `forall x. …`, as in other notations: `every` is written here.
+    if let Some(Tok::Ident(n)) = self.peek()
+      && matches!(n.as_str(), "forall" | "exists")
+      && matches!(self.toks.get(self.pos + 1), Some((Tok::Ident(_), _)))
+      && matches!(self.toks.get(self.pos + 2), Some((Tok::Sym(s), _)) if s == "." || s == ":")
+      && let Some(hint) = spelling(n)
+    {
+      let msg = format!("`{n}` is no word of the formula language; {hint}");
+      return self.err(msg);
+    }
     // A bare polymorphic constant applied to arguments: infer its instance
     // from the argument types (`must r p w`), as notation does.
     if let Some(Tok::Ident(n)) = self.peek().cloned()
@@ -591,16 +752,42 @@ impl<'a> Parser<'a> {
       };
       let mut t = self.kernel(Term::constant(&n, inst))?;
       for a in &args {
-        t = self.kernel(Term::comb(&t, a))?;
+        t = self.apply(&t, a)?;
       }
       return Ok(t);
     }
     let mut head = self.atom()?;
     while matches!(self.peek(), Some(Tok::Ident(_) | Tok::Num(_))) || self.is_sym("(") {
       let arg = self.atom()?;
-      head = self.kernel(Term::comb(&head, &arg))?;
+      head = self.apply(&head, &arg)?;
     }
     Ok(head)
+  }
+
+  /// The formula is over, but the text goes on: what was probably meant.
+  fn trailing(&self) -> String {
+    let hint = match self.peek() {
+      Some(Tok::Sym(s)) if s == "->" => "; write `=>` for `if … then`",
+      Some(Tok::Sym(s)) if s == ")" => "; this `)` closes nothing",
+      Some(Tok::Sym(s)) if s == "." => "; a formula has no period at its end",
+      _ => "",
+    };
+    format!("unexpected input after the term{hint}")
+  }
+
+  /// A declared name one slip away from `n`, as a question.
+  fn near_miss(&self, n: &str) -> String {
+    let limit = if n.chars().count() < 5 { 1 } else { 2 };
+    self
+      .bound
+      .iter()
+      .map(|(b, _)| b)
+      .chain(self.frees.iter().map(|(f, _)| f))
+      .filter(|w| w.chars().count() > 2)
+      .map(|w| (distance(n, w), w))
+      .filter(|(d, _)| *d <= limit)
+      .min_by_key(|(d, _)| *d)
+      .map_or(String::new(), |(_, w)| format!(" (did you mean {w}?)"))
   }
 
   fn atom(&mut self) -> R<Term> {
@@ -649,7 +836,13 @@ impl<'a> Parser<'a> {
             }
             self.kernel(Term::constant(&n, g.clone()))
           },
-          None => self.err(format!("unknown name {n}; free variables are written ({n} : ty)")),
+          None => {
+            self.pos -= 1;
+            match spelling(&n) {
+              Some(hint) => self.err(format!("`{n}` is no word of the formula language; {hint}")),
+              None => self.err(format!("unknown name {n}; declare it on a line above{}", self.near_miss(&n))),
+            }
+          },
         }
       },
       Some(Tok::Sym(s)) if s == "(" => {
@@ -691,6 +884,8 @@ impl<'a> Parser<'a> {
         self.expect_sym(")")?;
         Ok(t)
       },
+      Some(Tok::Sym(s)) if s == ">" || s == "->" => self.err("expected a term; write `a = b` for `a if and only if b`"),
+      None => self.err("the formula ends too early"),
       _ => self.err("expected a term"),
     }
   }

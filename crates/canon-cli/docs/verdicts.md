@@ -91,9 +91,9 @@ can still all be true in an endless line of ancestors, and the claim is
 false in some of them. Canon could not find that, and it could not prove the claim.
 `unknown` means exactly this: look further, or add a premise.
 
-A word of type `'person -> 'person` (a function into a type of things) is
-the other reason. Canon still proves what follows, but it cannot search for
-counterexamples (see `canon docs limits`).
+A word that takes numbers (`num -> bool`) is the other reason. Canon still
+proves what follows, but it cannot search for counterexamples (see
+`canon docs limits`).
 
 ## When the premises contradict each other
 

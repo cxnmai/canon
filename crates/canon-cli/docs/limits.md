@@ -58,7 +58,7 @@ prem P: b because a
 ```
 
 ```output check because.cn
-because.cn: line 3: unknown name because; free variables are written (because : ty)
+because.cn: line 3: `because` is no word of the formula language; a reason is a premise of its own, and what it supports a goal
 ```
 
 ## What Canon assumes unless told
@@ -236,29 +236,27 @@ C  unknown  The x is 0.
 large.cn: all expectations met.
 ```
 
-### Functions into a type of things
+### Functions of numbers or of functions
 
-A word of type `'person -> 'person` (a function giving a thing, like "the
-boss of") can be used in premises, but the model search cannot handle it:
-a claim that does not follow comes out `unknown`, not `does not follow`.
+A word may take things and statements and give a thing, a number or a
+statement (`'person -> 'person boss: the boss of`). Canon also reads a word
+that takes a number (`num -> bool`), and proves what follows from premises
+about it, but the model search cannot handle it: a claim that does not
+follow comes out `unknown`, not `does not follow`.
 
 ```cn
-'person ann: Ann
-'person -> 'person boss: the boss of
-'person -> bool tall: is tall
-prem P: tall ann or tall (boss ann)
-qstn C: tall (boss ann)
+num n: the bill
+num -> bool lucky: is a lucky number
+prem P: lucky n
+qstn C: lucky 7
 ```
 
 ```output check --why function.cn
-C  unknown  The boss of (Ann) is tall.
-  No proof found, and no counterexample search was possible: boss has a type the search cannot handle (a function into a sort).
+C  unknown  7 is a lucky number.
+  No proof found, and no counterexample search was possible: lucky has a type the search cannot handle (a function of numbers or of functions).
 
 function.cn: all expectations met.
 ```
-
-Use a relation instead: `'person -> 'person -> bool boss: is the boss of`,
-and say who the boss is.
 
 ## Where the rules reach
 

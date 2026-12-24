@@ -23,7 +23,7 @@ prem Number: limit <= age eli
 line 9   prem Statement  It is raining.
 line 10  prem Property   Both Dana is a citizen and Dana does not vote.
 line 11  prem Relation   Dana is a parent of Eli.
-line 12  prem Number     The voting age is at most the age of (Eli).
+line 12  prem Number     The voting age is at most the age of Eli.
 ```
 
 ## Declaring a word

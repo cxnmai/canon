@@ -185,7 +185,9 @@ unless the first was meant the other way round:
 ```output check --why --fix example.cn
 Star  does not follow  There is some q such that for every p, p admires q.
   Why:
-    Every premise can be true while it is false (`--proof` shows such a model).
+    Every premise can be true while it is false, for example if:
+      Thing #1 admires thing #1.
+      Thing #2 admires thing #2.
   Fix:
     It would also follow if a premise were read differently:
       ~ All with its quantifiers in the other order: There is some q' such that for every p, p admires q'.

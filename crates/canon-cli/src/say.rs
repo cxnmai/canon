@@ -3,7 +3,7 @@
 
 use crate::load::Loaded;
 use canon_audit::Certificate;
-use canon_kernel::{Term, View};
+use canon_kernel::{Term, Type, View};
 use canon_logic::Logic;
 use canon_logic::english::{Glosses, english};
 
@@ -76,7 +76,7 @@ impl Fact {
 /// abode, is excluded, and does not become a citizen."); relations that hold;
 /// statement words true or false. Things no word names are "something else"
 /// (or "thing #2", …). `None` if part of the model cannot be said this way
-/// (e.g. a function word); `--proof` shows it raw.
+/// (e.g. a word about claims); `--proof` shows it raw.
 pub fn model(f: &Loaded, c: &Certificate, claim: &Term) -> Option<Vec<String>> {
   let l = &f.l;
   let deontic = l.deontic();
@@ -98,10 +98,11 @@ pub fn model(f: &Loaded, c: &Certificate, claim: &Term) -> Option<Vec<String>> {
   // Each element and the word that denotes it (first named wins).
   let mut names: Vec<(Term, Term)> = Vec::new();
   let mut unary: Vec<Fact> = Vec::new();
-  let mut binary: Vec<Fact> = Vec::new();
+  // Predicates of two or more things, and functions into numbers or things.
+  let mut relations: Vec<Fact> = Vec::new();
   let mut atoms: Vec<Fact> = Vec::new();
   let mut numbers: Vec<Fact> = Vec::new();
-  let mut measures: Vec<Fact> = Vec::new();
+  let mut functions: Vec<Fact> = Vec::new();
   // Words that name the same element: the later ones are not shown as things of their own.
   let mut same: Vec<(Term, Term)> = Vec::new();
   let num = l.nums().map(|n| &n.ty);
@@ -151,21 +152,14 @@ pub fn model(f: &Loaded, c: &Certificate, claim: &Term) -> Option<Vec<String>> {
         None => names.push((v.clone(), fact.word)),
       }
     } else {
-      let (_, r) = ty.dest_fun()?;
-      if r.is_bool() {
-        unary.push(fact);
-      } else if Some(r) == num
-        && ty
-          .dest_fun()
-          .is_some_and(|(a, _)| a.dest_fun().is_none() && !a.is_bool())
-      {
-        measures.push(fact);
-      } else if let Some((_, r2)) = r.dest_fun()
-        && r2.is_bool()
-      {
-        binary.push(fact);
-      } else {
+      let (args, result) = signature(&ty);
+      if args.iter().any(|a| a.is_bool() || a.dest_fun().is_some()) {
         return None;
+      }
+      match (args.len(), result.is_bool()) {
+        (1, true) => unary.push(fact),
+        (_, true) => relations.push(fact),
+        _ => functions.push(fact),
       }
     }
   }
@@ -187,31 +181,61 @@ pub fn model(f: &Loaded, c: &Certificate, claim: &Term) -> Option<Vec<String>> {
   } else {
     vec![None]
   };
-  // Unnamed elements a unary word is true of get a name of their own.
-  let sort_ty = names.first().map(|(_, w)| w.ty().clone()).or_else(|| {
-    unary
-      .first()
-      .and_then(|u| u.word.ty().dest_fun().map(|(a, _)| a.clone()))
-  });
-  let mut others: Vec<(Term, Term)> = Vec::new();
-  if let Some(ty) = &sort_ty {
-    let unnamed: Vec<&Term> = c
-      .elements
+  // The type of the things each sort's elements stand for.
+  let mut sorts: Vec<(Type, Type)> = Vec::new();
+  for (e, w) in &names {
+    sorts.push((e.ty().clone(), w.ty().clone()));
+  }
+  for x in unary.iter().chain(&relations).chain(&functions) {
+    let ((inner, ir), (outer, or)) = (signature(x.value.ty()), signature(x.word.ty()));
+    sorts.extend(inner.into_iter().zip(outer).chain([(ir, or)]));
+  }
+  let sort_of = |e: &Term| {
+    sorts
       .iter()
-      .filter(|e| !names.iter().any(|(n, _)| n == *e))
-      // Situations are not things.
-      .filter(|e| actual != Some(*e) && !ideals.contains(e))
-      .filter(|e| unary.iter().any(|u| ats.iter().any(|at| u.holds(l, &[e], *at) == Some(true))))
-      .collect();
-    for (k, e) in unnamed.iter().enumerate() {
-      let (name, said) = if unnamed.len() == 1 {
-        ("something_else".to_string(), "something else".to_string())
-      } else {
-        (format!("thing_{}", k + 1), format!("thing #{}", k + 1))
-      };
-      g.0.insert(name.clone(), said);
-      others.push(((*e).clone(), Term::free(&name, ty.clone()).ok()?));
+      .find(|(i, _)| i == e.ty())
+      .map(|(_, o)| o.clone())
+  };
+  // Unnamed elements something is true of get a name of their own.
+  let mut others: Vec<(Term, Term)> = Vec::new();
+  let mut unnamed: Vec<(&Term, Type)> = Vec::new();
+  for e in &c.elements {
+    // Situations are not things.
+    if names.iter().any(|(n, _)| n == e) || actual == Some(e) || ideals.contains(&e) {
+      continue;
     }
+    let Some(ty) = sort_of(e) else { continue };
+    let shown = |x: &Fact, rows: Vec<Vec<&Term>>| {
+      rows
+        .iter()
+        .filter(|r| r.contains(&e))
+        .any(|r| ats.iter().any(|at| x.holds(l, r, *at) == Some(true)))
+    };
+    let true_of = unary
+      .iter()
+      .chain(&relations)
+      .any(|x| shown(x, rows(&x.value, x.lifted, &c.elements)))
+      || functions.iter().any(|x| {
+        !signature(x.word.ty()).1.is_bool()
+          && rows(&x.value, x.lifted, &c.elements)
+            .iter()
+            .any(|r| x.eval(l, r, ats[0]).as_ref() == Some(e))
+      });
+    if true_of {
+      unnamed.push((e, ty));
+    }
+  }
+  for (k, (e, ty)) in unnamed.iter().enumerate() {
+    let (name, said) = if unnamed.len() == 1 {
+      (
+        "something_else".to_string(),
+        if names.is_empty() { "something" } else { "something else" }.to_string(),
+      )
+    } else {
+      (format!("thing_{}", k + 1), format!("thing #{}", k + 1))
+    };
+    g.0.insert(name.clone(), said);
+    others.push(((*e).clone(), Term::free(&name, ty.clone()).ok()?));
   }
   // Without meanings, facts are formulas and are not joined.
   let speak = |t: &Term| {
@@ -223,10 +247,10 @@ pub fn model(f: &Loaded, c: &Certificate, claim: &Term) -> Option<Vec<String>> {
     _ => None,
   };
   unary.sort_by_key(|u| declared(&u.word));
-  binary.sort_by_key(|u| declared(&u.word));
+  relations.sort_by_key(|u| declared(&u.word));
   atoms.sort_by_key(|u| declared(&u.word));
   numbers.sort_by_key(|u| declared(&u.word));
-  measures.sort_by_key(|u| declared(&u.word));
+  functions.sort_by_key(|u| declared(&u.word));
   // A number a premise `w = 20` already states is not repeated, unless the claim is about it.
   let stated = |w: &Term| {
     !occurs(w, claim)
@@ -286,32 +310,41 @@ pub fn model(f: &Loaded, c: &Certificate, claim: &Term) -> Option<Vec<String>> {
         out.extend(plain);
       }
     }
-    for b in binary.iter().filter(keep) {
-      let r = &b.word;
-      for (a, wa) in &things {
-        for (b2, wb) in &things {
-          let Ok(fact) = Term::comb(r, wa).and_then(|ra| Term::comb(&ra, wb)) else {
-            continue;
-          };
-          if b.holds(l, &[a, b2], at)? {
-            out.push(speak(&fact));
+    // Every way to fill a word's places with things that have a name here.
+    let tuples = |x: &Fact| -> Vec<(Vec<&Term>, Term)> {
+      rows(&x.value, x.lifted, &c.elements)
+        .into_iter()
+        .filter_map(|row| {
+          let mut t = x.word.clone();
+          for e in &row {
+            let (_, w) = things.iter().find(|(e2, _)| e2 == *e)?;
+            t = Term::comb(&t, w).ok()?;
           }
+          Some((row, t))
+        })
+        .collect()
+    };
+    for r in relations.iter().filter(keep) {
+      for (row, fact) in tuples(r) {
+        if r.holds(l, &row, at)? {
+          out.push(speak(&fact));
         }
       }
     }
-    for m in measures.iter().filter(keep) {
-      for (e, w) in &things {
-        let Ok(applied) = Term::comb(&m.word, w) else { continue };
-        let in_claim = same
-          .iter()
-          .filter(|(first, _)| first == w)
-          .any(|(_, other)| Term::comb(&m.word, other).is_ok_and(|t| occurs(&t, claim)));
+    for m in functions.iter().filter(keep) {
+      for (row, applied) in tuples(m) {
+        let in_claim = same.iter().any(|(first, other)| {
+          row.len() == 1 && things.iter().any(|(e, w)| w == first && e == row[0]) && Term::comb(&m.word, other).is_ok_and(|t| occurs(&t, claim))
+        });
         if stated(&applied) && !in_claim {
           continue;
         }
-        if let Some(v) = m.eval(l, &[e], at) {
-          out.push(speak(&Term::mk_eq(&applied, &v).ok()?));
-        }
+        let Some(v) = m.eval(l, &row, at) else { continue };
+        let v = match things.iter().find(|(e, _)| *e == v) {
+          Some((_, w)) => w.clone(),
+          None => v,
+        };
+        out.push(speak(&Term::mk_eq(&applied, &v).ok()?));
       }
     }
     for n in numbers.iter().filter(keep) {
@@ -329,6 +362,12 @@ pub fn model(f: &Loaded, c: &Certificate, claim: &Term) -> Option<Vec<String>> {
     Some(out)
   };
   let mut out = facts(ats[0], false)?;
+  // Nothing to tell of any thing: that is what there is to tell.
+  if out.is_empty() {
+    for x in unary.iter().chain(&relations) {
+      out.push(speak(&nothing(l, &x.word)?));
+    }
+  }
   let said = |t: &Term| match t.view() {
     View::Free(n, _) => g.0.get(&**n).cloned().unwrap_or_else(|| n.to_string()),
     _ => String::new(),
@@ -373,9 +412,9 @@ pub fn model(f: &Loaded, c: &Certificate, claim: &Term) -> Option<Vec<String>> {
       let s = speak(&case?);
       let s = s.strip_suffix('.').unwrap_or(&s);
       // A sentence that opens with English's own words ("Both …", "All of
-      // …") reads better after the share; one that opens with a meaning
+      // these hold: …") reads better after the share; one that opens with a meaning
       // stays first.
-      out.push(if let Some(rest) = s.strip_prefix("All of ") {
+      out.push(if let Some(rest) = s.strip_prefix("All of these hold: ") {
         format!("In {share} of cases, {rest}.")
       } else if let Some(rest) = s.strip_prefix("Both ") {
         format!("In {share} of cases, both {rest}.")
@@ -406,6 +445,60 @@ pub fn model(f: &Loaded, c: &Certificate, claim: &Term) -> Option<Vec<String>> {
     }
   }
   Some(out)
+}
+
+/// The argument types of a word's type, and its result.
+fn signature(ty: &Type) -> (Vec<Type>, Type) {
+  let mut args = Vec::new();
+  let mut t = ty.clone();
+  while let Some((a, r)) = t.dest_fun().map(|(a, r)| (a.clone(), r.clone())) {
+    args.push(a);
+    t = r;
+  }
+  (args, t)
+}
+
+/// Every way to fill the argument places of `value` (without the situation
+/// of a `lifted` word) with `elements`.
+fn rows<'e>(value: &Term, lifted: bool, elements: &'e [Term]) -> Vec<Vec<&'e Term>> {
+  let (mut args, _) = signature(value.ty());
+  if lifted {
+    args.pop();
+  }
+  let mut out: Vec<Vec<&Term>> = vec![Vec::new()];
+  for a in &args {
+    out = out
+      .into_iter()
+      .flat_map(|row| {
+        elements.iter().filter(|e| e.ty() == a).map(move |e| {
+          let mut row = row.clone();
+          row.push(e);
+          row
+        })
+      })
+      .collect();
+  }
+  out
+}
+
+/// `every x … . not (p x …)`: the predicate `p` is true of nothing.
+fn nothing(l: &Logic, p: &Term) -> Option<Term> {
+  let (args, _) = signature(p.ty());
+  let vars: Vec<Term> = args
+    .iter()
+    .enumerate()
+    .map(|(i, a)| Term::free(&format!("x{}", i + 1), a.clone()).ok())
+    .collect::<Option<_>>()?;
+  let applied = vars
+    .iter()
+    .try_fold(p.clone(), |t, v| Term::comb(&t, v).ok())?;
+  let mut t = Term::comb(&l.konst("not").ok()?, &applied).ok()?;
+  for v in vars.iter().rev() {
+    let lam = Term::abs(v, &t).ok()?;
+    let all = Term::constant("forall", Type::fun(lam.ty().clone(), Type::bool()).ok()?).ok()?;
+    t = Term::comb(&all, &lam).ok()?;
+  }
+  Some(t)
 }
 
 /// Whether `a` occurs in `t`.

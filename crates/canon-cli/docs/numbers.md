@@ -54,7 +54,7 @@ arithmetic alone. Canon then computes with that value, so `18 <= age dana`
 is proved:
 
 ```output check --why example.cn
-Adult  proved  The age of (Dana) is at least 18.
+Adult  proved  The age of Dana is at least 18.
   Follows from Age.
   Not used: Pile.
 
@@ -99,19 +99,20 @@ as one unknown unless premises give it a value.
 ## Limits
 
 Canon's number reasoning is not complete for whole numbers. It knows that
-`x < y` means `x + 1 <= y`, and that `0 < x` means `1 <= x`. A case split
-such as "0 or 1" below is beyond it. When Canon has no proof and no
-counterexample, the verdict is `unknown`, and says how the search went:
+`x < y` means `x + 1 <= y`, and it splits an equation into its two bounds,
+so `x + y = 1` gives `x = 0 or x = 1`. That twice a number is never odd is
+beyond it. When Canon has no proof and no counterexample, the verdict is
+`unknown`, and says how the search went:
 
 ```cn
-num x: the number of guests
-num y: the number of seats
-prem Total: x + y = 1
-qstn Either: x = 0 or x = 1
+num x: the number of pairs
+num y: the number of shoes
+prem Pairs: 2 * x = y
+qstn Odd: not (y = 5)
 ```
 
 ```output check --why example.cn
-Either  unknown  Either the number of guests is 0 or the number of guests is 1.
+Odd  unknown  The number of shoes is not 5.
   No proof found, and no counterexample; numbers were only tried at some values, not all.
 
 example.cn: all expectations met.
