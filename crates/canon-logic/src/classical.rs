@@ -214,6 +214,9 @@ impl Logic {
     {
       return Ok(th);
     }
+    if let Some(th) = self.eval_enum_if(t)? {
+      return Ok(th);
+    }
     let hb = self.head_beta(t)?;
     let (_, r) = hb.concl().dest_eq().expect("equation");
     if r != t {

@@ -29,6 +29,9 @@ pub struct EnumType {
   bits: Vec<Vec<Term>>,
   /// `⊢ not (ci = cj)` at index `i * n + j`, for `i ≠ j`.
   neq: Vec<Option<Thm>>,
+  /// `⊢ E_if = \b x y. abs (\x0 … . b and rep x x0 … or not b and rep y x0 …)`:
+  /// `x` if `b` holds, else `y`.
+  cond: Thm,
 }
 
 impl Logic {
@@ -39,11 +42,11 @@ impl Logic {
       return shape("new_enum: an enumerated type needs at least one constructor");
     }
     // Check every name before touching the theory, so a failure leaves it unchanged.
-    let (abs_name, rep_name) = (format!("{name}_abs"), format!("{name}_rep"));
+    let (abs_name, rep_name, if_name) = (format!("{name}_abs"), format!("{name}_rep"), format!("{name}_if"));
     if self.thy.type_arity(name).is_some() {
       return Err(LogicError::Kernel(canon_kernel::KernelError::NameInUse(name.into())));
     }
-    let mut consts: Vec<&str> = vec![&abs_name, &rep_name];
+    let mut consts: Vec<&str> = vec![&abs_name, &rep_name, &if_name];
     consts.extend(ctors);
     for (i, c) in consts.iter().enumerate() {
       if self.thy.const_type(c).is_some() || consts[..i].contains(c) {
@@ -139,7 +142,25 @@ impl Logic {
       })
       .collect::<R<Vec<_>>>()?;
     let cases = self.generalize(&x, &self.disj_elim(&unfolded, &rep_items, &case_ths)?)?;
-    let repc = Term::constant(&rep_name, repc.ty().clone())?;
+    let cond = {
+      let b = Term::free("b", Type::bool())?;
+      let (x, y) = (Term::free("x", ty.clone())?, Term::free("y", ty.clone())?);
+      let bits_of = |z: &Term| -> R<Term> {
+        xs.iter()
+          .try_fold(Term::comb(&repc, z)?, |t, v| Ok(Term::comb(&t, v)?))
+      };
+      let first = self.mk_binop("and", &b, &bits_of(&x)?)?;
+      let second = self.mk_binop("and", &Term::comb(&not, &b)?, &bits_of(&y)?)?;
+      let mut body = self.mk_binop("or", &first, &second)?;
+      for v in xs.iter().rev() {
+        body = Term::abs(v, &body)?;
+      }
+      let mut lam = Term::comb(&absc, &body)?;
+      for v in [&y, &x, &b] {
+        lam = Term::abs(v, &lam)?;
+      }
+      self.thy.new_basic_definition(&if_name, &lam)?
+    };
     let e = EnumType {
       ty: ty.clone(),
       ctors: ctor_terms,
@@ -149,6 +170,7 @@ impl Logic {
       rep_abs,
       bits,
       neq: Vec::new(),
+      cond,
     };
     let neq = (0..n * n)
       .map(|ij| {
@@ -216,6 +238,78 @@ impl Logic {
     let t_eq_f = thy.trans(&thy.trans(&self.sym(&el)?, &eq)?, &er)?;
     let fls = thy.eq_mp(&t_eq_f, self.truth())?;
     self.not_intro(&self.disch(&h, &fls)?)
+  }
+
+  /// `x` if `b` holds, else `y`, for `x` and `y` of one enumerated type.
+  pub fn enum_if(&self, b: &Term, x: &Term, y: &Term) -> R<Term> {
+    let e = self
+      .enum_type(x.ty())
+      .ok_or(LogicError::Shape("enum_if: not an enumerated type"))?;
+    let c = e.cond.concl().dest_eq().expect("definition").0;
+    Ok(Term::comb(&Term::comb(&Term::comb(c, b)?, x)?, y)?)
+  }
+
+  /// `⊢ (if b then ci else cj) = v` for closed `b`, with `v` the constructor
+  /// it comes to; `None` if `t` is no such conditional.
+  pub(crate) fn eval_enum_if(&self, t: &Term) -> R<Option<Thm>> {
+    let thy = &self.thy;
+    let Some(e) = self.enum_type(t.ty()) else { return Ok(None) };
+    let (head, args) = crate::num::strip(t);
+    if head != e.cond.concl().dest_eq().expect("definition").0 || args.len() != 3 {
+      return Ok(None);
+    }
+    let rhs = crate::num::rhs;
+    let evs = args.iter().map(|a| self.eval(a)).collect::<R<Vec<Thm>>>()?;
+    let mut th = thy.refl(head)?;
+    for ev in &evs {
+      th = thy.mk_comb(&th, ev)?;
+    }
+    let (b, x, y) = (rhs(&evs[0]), rhs(&evs[1]), rhs(&evs[2]));
+    let first = b == self.konst("T")?;
+    let chosen = if first { &x } else { &y };
+    let at = |c: &Term| {
+      e.ctors
+        .iter()
+        .position(|k| k == c)
+        .ok_or(LogicError::Shape("enum_if: not a constructor"))
+    };
+    // `⊢ rep c x0 … = ` the literals of c's bit pattern.
+    let mut bits = Vec::new();
+    for (j, _) in e.bits[0].iter().enumerate() {
+      bits.push(Term::free(&format!("b{j}"), Type::bool())?);
+    }
+    let literals = |c: &Term| -> R<Thm> {
+      let i = at(c)?;
+      let mut eq = thy.trans(&self.ap_term(&e.rep, &e.defs[i])?, &e.rep_abs[i])?; // rep ci = ri
+      for v in &bits {
+        eq = self.ap_thm(&eq, v)?;
+      }
+      let red = self.head_beta(&rhs(&eq))?;
+      Ok(thy.trans(&eq, &red)?)
+    };
+    let (lx, ly) = (literals(&x)?, literals(&y)?);
+    let not_b = Term::comb(&self.konst("not")?, &b)?;
+    let (and, or) = (self.konst("and")?, self.konst("or")?);
+    let left = self.ap_term(&Term::comb(&and, &b)?, &lx)?;
+    let right = self.ap_term(&Term::comb(&and, &not_b)?, &ly)?;
+    let body = thy.mk_comb(&self.ap_term(&or, &left)?, &right)?;
+    // (T and A or not T and B) = A, and with F, = B.
+    let goal = Term::mk_eq(&rhs(&body), &rhs(if first { &lx } else { &ly }))?;
+    let picked = self
+      .prove_intuitionistic(&[], &goal)?
+      .ok_or(LogicError::Shape("enum_if: the choice of cases failed"))?;
+    let mut eq = thy.trans(&body, &picked)?;
+    for v in bits.iter().rev() {
+      eq = thy.abs(v, &eq)?;
+    }
+    let i = at(chosen)?;
+    let (absc, _) = rhs(&e.defs[i])
+      .dest_comb()
+      .map(|(f, r)| (f.clone(), r.clone()))
+      .expect("abs ri");
+    let unfolded = self.unfold_def(&e.cond, head, &[b, x.clone(), y.clone()])?;
+    let eq = thy.trans(&unfolded, &self.ap_term(&absc, &eq)?)?; // = abs ri
+    Ok(Some(thy.trans(&thy.trans(&th, &eq)?, &self.sym(&e.defs[i])?)?))
   }
 
   // ---- n-ary connectives, right-nested ----

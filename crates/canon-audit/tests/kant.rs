@@ -140,12 +140,9 @@ fn relations_and_bool_quantifiers() {
     .collect();
   assert_eq!(posts, ["EXCLUDED_MIDDLE"]);
   assert!(certified(&c.premises[0]) && certified(&c.premises[1]));
-  // Functions into a sort are not searched, and the outcome says so: nothing is ruled out.
+  // A function into a sort takes a value for each thing.
   let f = l.parse("(f : 'm -> 'm) (a : 'm) = (a : 'm)").unwrap();
-  assert!(matches!(
-    countermodel(&mut l, &[], &f, 2).unwrap(),
-    Outcome::NoModel(Searched { cannot_search: Some(_), .. })
-  ));
+  assert_eq!(found(countermodel(&mut l, &[], &f, 2).unwrap()).domain_size(), 2);
 }
 
 #[test]

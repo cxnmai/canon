@@ -837,11 +837,11 @@ impl Logic {
         })
         .collect::<R<_>>()?;
       if extra.is_empty() && simplified == premises && &g2 == goal {
-        return self.prove_logic(premises, goal);
+        return self.search(premises, goal);
       }
       let mut with = simplified.clone();
       with.extend(extra.iter().map(|th| th.concl().clone()));
-      match self.prove_logic(&with, &g2)? {
+      match self.search(&with, &g2)? {
         Some(mut th) => {
           for x in &extra {
             if th.hyps().contains(x.concl()) {

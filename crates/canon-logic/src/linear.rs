@@ -1039,6 +1039,112 @@ impl Logic {
     Ok(Some(self.mp(&self.not_elim(&self.lemma_at("le_wrap", &[&rn, &k])?)?, &bad)?))
   }
 
+  /// `a <= b`.
+  pub(crate) fn num_le(&self, a: &Term, b: &Term) -> R<Term> {
+    self.ops()?.le(a, b)
+  }
+
+  /// Whether these comparisons and negated comparisons exclude each other,
+  /// decided without the kernel (`clash_proof` proves it). Terms arithmetic
+  /// cannot take apart count as unknowns.
+  pub(crate) fn clash(&self, literals: &[&Term]) -> bool {
+    let mut forms = Vec::new();
+    for t in literals {
+      self.literal_forms(t, &mut forms);
+    }
+    farkas(&forms).is_some()
+  }
+
+  /// `⊢ l1 => … => not ln` for literals that `clash`.
+  pub(crate) fn clash_proof(&self, literals: &[&Term]) -> R<Option<Thm>> {
+    let mut facts = Vec::new();
+    for t in literals {
+      self.lin_facts(&self.thy.assume(t)?, &mut facts)?;
+    }
+    let Some(fls) = self.lin_refute(&facts)? else { return Ok(None) };
+    let (last, rest) = literals.split_last().expect("at least one literal");
+    let mut th = self.not_intro(&self.disch(last, &fls)?)?;
+    for t in rest.iter().rev() {
+      th = self.disch(t, &th)?;
+    }
+    Ok(Some(th))
+  }
+
+  /// `l1 => … => not ln`, what `clash_proof` proves.
+  pub(crate) fn clash_term(&self, literals: &[&Term]) -> R<Term> {
+    let (last, rest) = literals.split_last().expect("at least one literal");
+    let mut t = Term::comb(&self.konst("not")?, last)?;
+    for l in rest.iter().rev() {
+      t = self.mk_binop("imp", l, &t)?;
+    }
+    Ok(t)
+  }
+
+  /// `⊢ a <= b => b <= a => a = b`.
+  pub(crate) fn two_bounds(&self, a: &Term, b: &Term) -> R<Thm> {
+    let (ab, ba) = (self.num_le(a, b)?, self.num_le(b, a)?);
+    let both = self.conj(&self.thy.assume(&ab)?, &self.thy.assume(&ba)?)?;
+    let eq = self.mp(&self.lemma_at("le_antisym", &[a, b])?, &both)?;
+    self.disch(&ab, &self.disch(&ba, &eq)?)
+  }
+
+  /// `d >= 0` for each bound the literal `t` states.
+  fn literal_forms(&self, t: &Term, out: &mut Vec<Form>) {
+    let (t, holds) = match t.dest_comb() {
+      Some((n, inner)) if is_const(n, "not") => (inner, false),
+      _ => (t, true),
+    };
+    // `b - a - k`.
+    let mut bound = |a: &Term, b: &Term, k: u8| {
+      let mut f = Form {
+        terms: Vec::new(),
+        c: -BigInt::from(k),
+      };
+      self.add_to_form(b, &BigInt::one(), &mut f);
+      self.add_to_form(a, &-BigInt::one(), &mut f);
+      out.push(f);
+    };
+    if let Some((a, b)) = bin(t, "num_le") {
+      if holds { bound(a, b, 0) } else { bound(b, a, 1) }
+    } else if let Some((a, b)) = bin(t, "num_lt") {
+      if holds { bound(a, b, 1) } else { bound(b, a, 0) }
+    } else if let Some((a, b)) = t.dest_eq()
+      && holds
+    {
+      bound(a, b, 0);
+      bound(b, a, 0);
+    }
+  }
+
+  /// Add `k * t` to `f`.
+  fn add_to_form(&self, t: &Term, k: &BigInt, f: &mut Form) {
+    if let Some(v) = self.numeral_value_big(t) {
+      f.c += k * BigInt::from(v);
+      return;
+    }
+    if let Some((a, b)) = bin(t, "num_add") {
+      self.add_to_form(a, k, f);
+      return self.add_to_form(b, k, f);
+    }
+    if let Some((a, b)) = bin(t, "num_mul") {
+      for (c, x) in [(a, b), (b, a)] {
+        if let Some(v) = self.numeral_value_big(c) {
+          return self.add_to_form(x, &(k * BigInt::from(v)), f);
+        }
+      }
+    }
+    if let Some((s, x)) = t.dest_comb()
+      && is_const(s, "num_suc")
+    {
+      f.c += k;
+      return self.add_to_form(x, k, f);
+    }
+    match f.terms.iter_mut().find(|(y, _)| y == t) {
+      Some((_, j)) => *j += k,
+      None => f.terms.push((t.clone(), k.clone())),
+    }
+  }
+
   /// Whether `t` compares two numbers.
   pub(crate) fn is_comparison(&self, t: &Term) -> bool {
     bin(t, "num_le").is_some()

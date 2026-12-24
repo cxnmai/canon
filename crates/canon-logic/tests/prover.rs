@@ -117,3 +117,32 @@ fn substitution_under_nested_binders_of_one_type() {
     "(every x : 'p. every y : 'p. (likes : 'p -> 'p -> bool) x y => (likes : 'p -> 'p -> bool) x (ann : 'p)) or (rain : bool)"
   ));
 }
+
+/// Arguments that need a thing named by an existential premise, a function's
+/// value, or a chain of both.
+#[test]
+fn witnesses_and_function_values_are_used() {
+  let l = Logic::new_classical().unwrap();
+  // Contingency: something contingent has a cause outside the contingent.
+  let (con, cause) = ("(con : 'a -> bool)", "(cause : 'a -> 'a -> bool)");
+  assert!(proves(
+    &l,
+    &[
+      &format!("some x : 'a. {con} x"),
+      &format!("every x : 'a. {con} x => (some y : 'a. {cause} y x and not {con} y)"),
+    ],
+    &format!("some y : 'a. not {con} y"),
+  ));
+  // A function's value is a thing like any other.
+  let (man, mortal, father) = ("(man : 'a -> bool)", "(mortal : 'a -> bool)", "(father : 'a -> 'a)");
+  assert!(proves(
+    &l,
+    &[
+      &format!("every x : 'a. {man} x => {mortal} x"),
+      &format!("every x : 'a. {man} ({father} x)"),
+    ],
+    &format!("{mortal} ({father} (ann : 'a))"),
+  ));
+  // Not a consequence: the witness need not be ann.
+  assert!(!proves(&l, &[&format!("some x : 'a. {man} x")], &format!("{man} (ann : 'a)")));
+}

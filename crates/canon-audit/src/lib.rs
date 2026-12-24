@@ -22,9 +22,9 @@
 //!
 //! Limits: parameters are individuals of
 //! a sort or `bool`, or predicates/relations (curried functions from sorts and
-//! `bool` to `bool`), or number words and functions into numbers. Functions
-//! *into* a sort are not supported: the search then says it cannot look at the
-//! problem (`Searched::cannot_search`) and rules nothing out. Grounding
+//! `bool` to `bool`, to numbers or to a sort), or number words. Functions *of*
+//! numbers or of functions are not supported: the search then says it cannot
+//! look at the problem (`Searched::cannot_search`) and rules nothing out. Grounding
 //! is limited to `MAX_GROUND_VARS` propositional variables per combination of sizes
 //! (reported as `capped_at`); solver effort is not limited. "No
 //! countermodel found" is bounded evidence, not a proof that a premise is
@@ -102,7 +102,7 @@ pub struct Searched {
   /// any value, or too many assignments were possible, not all were tried.
   pub numbers_sampled: bool,
   /// Why the problem is outside what the search handles (e.g. a function
-  /// into a sort). Nothing is ruled out then.
+  /// of functions). Nothing is ruled out then.
   pub cannot_search: Option<String>,
 }
 
@@ -648,10 +648,6 @@ impl Model<'_> {
     self.doms.iter().find(|d| &d.ty == ty)
   }
 
-  fn is_dom(&self, ty: &Type) -> bool {
-    self.dom_of(ty).is_some()
-  }
-
   /// The `i`-th element of a domain of `n` elements.
   fn elem(n: usize, i: usize) -> Sym {
     Sym::E((0..n).map(|j| if j == i { G::T } else { G::F }).collect())
@@ -678,9 +674,6 @@ impl Model<'_> {
       return Ok(Sym::E(g.one_hot(d.elems.len())));
     }
     let (a, c) = ty.dest_fun().ok_or(Stop::Unsupported)?;
-    if self.is_dom(c) {
-      return Err(Stop::Unsupported); // functions into a sort: not yet certifiable
-    }
     let n = self.arg_syms(a).ok_or(Stop::Unsupported)?.len();
     let mut rows = Vec::with_capacity(n);
     for _ in 0..n {
@@ -844,6 +837,14 @@ impl Model<'_> {
     }
   }
 
+  /// Whether `ty` is a function whose final value is a thing.
+  fn gives_a_thing(&self, ty: &Type) -> bool {
+    match ty.dest_fun() {
+      Some((_, c)) => self.gives_a_thing(c) || self.dom_of(c).is_some(),
+      None => false,
+    }
+  }
+
   /// The table of a number function with its entries from `values`.
   fn number_table(&self, ty: &Type, values: &mut impl Iterator<Item = u128>) -> Sym {
     let (a, c) = ty.dest_fun().expect("number function");
@@ -900,7 +901,14 @@ impl Model<'_> {
     for t in formulas() {
       literals(l, t, &mut near);
     }
-    let near: Vec<u128> = near.into_iter().collect();
+    // Several numbers may have to fit above one another: later choices.
+    let room = (free.len() + leaves).min(4) as u128;
+    let above: BTreeSet<u128> = near
+      .iter()
+      .flat_map(|v| (1..=room).map(|k| v.saturating_add(k)))
+      .filter(|v| !near.contains(v))
+      .collect();
+    let near: Vec<u128> = near.into_iter().chain(above).collect();
     // A parameter the grounding cannot represent: nothing can be searched.
     for p in params
       .iter()
@@ -908,7 +916,7 @@ impl Model<'_> {
     {
       if let Err(Stop::Unsupported) = self.fresh(&mut Ground::new(self.budget), p.ty()) {
         return Ok(Search::Unsupported(format!(
-          "{} has a type the search cannot handle (a function into a sort)",
+          "{} has a type the search cannot handle (a function of numbers or of functions)",
           l.print_plain(p)
         )));
       }
@@ -1139,8 +1147,8 @@ impl Model<'_> {
       Val::N(v) => return Ok(l.numeral(*v)?),
       Val::F(_) => {},
     }
-    if self.number_table_size(ty).is_some() {
-      return self.number_function(v, ty);
+    if self.number_table_size(ty).is_some() || self.gives_a_thing(ty) {
+      return self.function(v, ty);
     }
     fn rows(v: &Val, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
       match v {
@@ -1198,12 +1206,13 @@ impl Model<'_> {
   }
 
   /// `\x0 … . num_cond (x0 = e0 and …) v0 (num_cond … (num_cond c vlast 0))`: a
-  /// number function by its table, one case per entry (the final `0` is never reached).
-  fn number_function(&self, v: &Val, ty: &Type) -> R<Term> {
+  /// number function by its table, one case per entry (the final `0` is never
+  /// reached); a function into a sort is written the same way with `enum_if`.
+  fn function(&self, v: &Val, ty: &Type) -> R<Term> {
     let l = self.l;
-    fn leaves(v: &Val, path: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, u128)>) {
+    fn leaves(v: &Val, path: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, Val)>) {
       match v {
-        Val::N(n) => out.push((path.clone(), *n)),
+        Val::N(_) | Val::E(_) => out.push((path.clone(), v.clone())),
         Val::F(vs) => {
           for (i, sub) in vs.iter().enumerate() {
             path.push(i);
@@ -1211,7 +1220,7 @@ impl Model<'_> {
             path.pop();
           }
         },
-        Val::B(_) | Val::E(_) => {},
+        Val::B(_) => {},
       }
     }
     let mut table = Vec::new();
@@ -1223,8 +1232,9 @@ impl Model<'_> {
       cur = c;
     }
     let not = l.konst("not")?;
-    let mut t = l.numeral(0)?;
-    for (path, n) in table.iter().rev() {
+    let to_sort = self.gives_a_thing(ty);
+    let mut t = if to_sort { self.term_of(&Val::E(0), cur)? } else { l.numeral(0)? };
+    for (path, value) in table.iter().rev() {
       let mut cond: Option<Term> = None;
       for (x, &i) in xs.iter().zip(path) {
         let lit = if x.ty().is_bool() {
@@ -1243,7 +1253,13 @@ impl Model<'_> {
           Some(c) => l.mk_binop("and", &c, &lit)?,
         });
       }
-      t = l.num_cond(&cond.expect("a function has at least one argument"), &l.numeral(*n)?, &t)?;
+      let cond = cond.expect("a function has at least one argument");
+      let value = self.term_of(value, cur)?;
+      t = if to_sort {
+        l.enum_if(&cond, &value, &t)?
+      } else {
+        l.num_cond(&cond, &value, &t)?
+      };
     }
     for x in xs.iter().rev() {
       t = Term::abs(x, &t)?;
@@ -1626,12 +1642,12 @@ fn list(items: &[String]) -> String {
 /// is true of (`{dom2_0, dom2_1}`, `{(dom1_0, dom1_0)}`, `{}`); anything
 /// else in plain notation.
 fn plain_value(l: &Logic, v: &Term) -> String {
-  plain_number_function(l, v).unwrap_or_else(|| plain_predicate(l, v))
+  plain_function(l, v).unwrap_or_else(|| plain_predicate(l, v))
 }
 
-/// A number function (see `Model::number_function`) as `{dom2_0 ↦ 20, dom2_1 ↦ 30}`,
+/// A function into numbers or things (see `Model::function`) as `{dom2_0 ↦ 20, dom2_1 ↦ 30}`,
 /// or `{(dom2_0, dom2_1) ↦ 5}` for several arguments.
-fn plain_number_function(l: &Logic, v: &Term) -> Option<String> {
+fn plain_function(l: &Logic, v: &Term) -> Option<String> {
   let mut vars = Vec::new();
   let mut body = v.clone();
   while let View::Abs(..) = body.view() {
@@ -1653,11 +1669,11 @@ fn plain_number_function(l: &Logic, v: &Term) -> Option<String> {
     Some((n.to_string(), a.clone(), b.clone()))
   };
   let mut entries = Vec::new();
-  // `num_cond c v rest`: `c v rest` applied to `num_cond`.
+  // `num_cond c v rest`: `c v rest` applied to `num_cond` (or to a sort's `_if`).
   while let Some((cv, rest)) = body.dest_comb().map(|(f, r)| (f.clone(), r.clone())) {
     let (cc, value) = cv.dest_comb()?;
     let (head, cond) = cc.dest_comb()?;
-    if !matches!(head.view(), View::Const(n, _) if &**n == "num_cond") {
+    if !matches!(head.view(), View::Const(n, _) if &**n == "num_cond" || n.ends_with("_if")) {
       return None;
     }
     let mut keys = Vec::new();

@@ -27,6 +27,7 @@ mod intuit;
 mod linear;
 mod num;
 mod rewrite;
+mod tableau;
 use canon_kernel::{KernelError, Term, Theory, Thm, Type, TypeKind, View};
 use canon_syntax::{Assoc, Notation, ParseError, parse_term, parse_term_with, print_term, print_term_plain};
 pub use chance::{Chances, RANDOM};

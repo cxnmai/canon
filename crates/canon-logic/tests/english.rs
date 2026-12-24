@@ -176,7 +176,10 @@ fn grouping_is_explicit() {
     "It is not the case that both A holds and B holds."
   );
   assert_eq!(say(&format!("{a} = {b}"), &g), "A holds exactly when B holds.");
-  assert_eq!(say(&format!("{a} or {b} or {c}"), &g), "At least one of A holds, B holds, or C holds.");
+  assert_eq!(
+    say(&format!("{a} or {b} or {c}"), &g),
+    "At least one of these holds: A holds, B holds, or C holds."
+  );
 }
 
 #[test]
@@ -212,4 +215,19 @@ fn bound_variables_avoid_clashes() {
     say("every x : 'p. some y : 'p. (r : 'p -> 'p -> bool) x y", &[]),
     "For every x, there is some y such that r(x, y)."
   );
+}
+
+#[test]
+fn negated_verb_phrases_are_english() {
+  let no = |vp: &str| negate_vp(vp);
+  for (vp, want) in [
+    ("always votes", "does not always vote"),
+    ("organizes", "does not organize"),
+    ("cannot swim", "can swim"),
+    ("is not tall", "is tall"),
+  ] {
+    assert_eq!(no(vp).as_deref(), Some(want), "{vp}");
+  }
+  // "must not go" is not the negation of "must go".
+  assert_eq!(no("must go"), None);
 }
