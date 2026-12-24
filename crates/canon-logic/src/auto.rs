@@ -1139,14 +1139,32 @@ struct Plan {
   chains: Vec<Vec<(Term, Term)>>,
 }
 
+/// What `t` applies to its arguments.
+fn head(t: &Term) -> &Term {
+  t.dest_comb().map_or(t, |(f, _)| head(f))
+}
+
 fn is_num(ty: &Type) -> bool {
   matches!(ty.kind(), TypeKind::App(op, _) if &**op == "num")
 }
 
 /// The things `ts` name: free variables, constants and applied terms
-/// (`father ann`) of a sort (not bool, not functions). Numbers are only
+/// (`father ann`) of a sort (not bool, not functions), and the statements
+/// their words are about. Numbers are only
 /// named by words: what arithmetic makes of them is not listed.
 pub(crate) fn ground_terms(ts: &[&Term]) -> Vec<Term> {
+  /// Whether a variable opened below occurs in `t`.
+  fn opened(t: &Term) -> bool {
+    match t.view() {
+      View::Free(n, _) => n.starts_with("#g"),
+      View::Const(..) => false,
+      View::Comb(f, x) => opened(f) || opened(x),
+      View::Abs(..) => t
+        .dest_abs("#c")
+        .and_then(Result::ok)
+        .is_some_and(|(_, body)| opened(&body)),
+    }
+  }
   /// Whether `t` is free of the variables opened below.
   fn walk(t: &Term, out: &mut BTreeSet<Term>, depth: usize) -> bool {
     let of_sort = |t: &Term| !t.ty().is_bool() && t.ty().dest_fun().is_none();
@@ -1159,7 +1177,12 @@ pub(crate) fn ground_terms(ts: &[&Term]) -> Vec<Term> {
         true
       },
       View::Comb(f, x) => {
-        let closed = walk(f, out, depth) & walk(x, out, depth);
+        let x_closed = walk(x, out, depth);
+        // What a word says about a statement (`believes (rain and wet)`).
+        if x.ty().is_bool() && !opened(x) && !matches!(x.view(), View::Const(..)) && matches!(head(f).view(), View::Free(..)) {
+          out.insert(x.clone());
+        }
+        let closed = walk(f, out, depth) & x_closed;
         if closed && of_sort(t) && !is_num(t.ty()) {
           out.insert(t.clone());
         }

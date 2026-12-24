@@ -99,6 +99,13 @@ fn finish(s: &str, symbol_a: bool) -> String {
   out
 }
 
+/// Whether a meaning ends where a statement goes: "Smith believes that".
+fn takes_clause(gloss: &str) -> bool {
+  [" that", " whether", " if"]
+    .iter()
+    .any(|w| gloss.ends_with(w))
+}
+
 /// A rendered sentence. `lv`: 0 = self-delimiting atom; 1 = a group of atoms;
 /// 2 = anything else (parenthesized when used as an operand). `open`: the text
 /// runs to the end of the sentence (`if ..., then ...`, quantifiers, modals).
@@ -439,8 +446,26 @@ pub fn negate_vp(vp: &str) -> Option<String> {
     "does" if affirmed.is_some() => None,
     _ => verb
       .ends_with('s')
-      .then(|| join(&["does not", &base_form(verb), rest])),
+      .then(|| join(&["does not", &base_form(verb), &under_not(rest)])),
   }
+}
+
+/// The rest of a verb phrase after "does not": "sacrifices something" is
+/// denied by "does not sacrifice anything".
+fn under_not(rest: &str) -> String {
+  let mut words: Vec<&str> = rest.split(' ').collect();
+  // Only the verb's own object: what comes later may be inside a clause.
+  for w in words.iter_mut().take(3) {
+    match *w {
+      "something" => *w = "anything",
+      "somebody" => *w = "anybody",
+      "someone" => *w = "anyone",
+      "that" | "who" | "which" | "whether" | "when" | "if" => break,
+      _ => continue,
+    }
+    break;
+  }
+  words.join(" ")
 }
 
 /// Negate a whole sentence by its first auxiliary verb.
@@ -475,6 +500,14 @@ fn negate_sentence(s: &str) -> Option<String> {
   let first = s.split(' ').next().unwrap_or("").to_lowercase();
   if !simple_phrase(s) || QUANTIFIED.contains(&first.as_str()) || first == "something" || s.split(' ').any(|w| w == "never") {
     return None;
+  }
+  // "it rains": "it does not rain".
+  if let Some(vp) = s.strip_prefix("it ")
+    && let (adverbs, verb, _) = split_vp(vp)
+    && adverbs.is_empty()
+    && verb.ends_with('s')
+  {
+    return negate_vp(vp).map(|vp| format!("it {vp}"));
   }
   let at = [" is ", " are ", " was ", " were ", " has ", " can ", " cannot ", " will "]
     .into_iter()
@@ -1052,6 +1085,33 @@ impl<'a> Cx<'a> {
         let neg = negate_sentence(&s);
         Atom { f: atomf(s), neg }
       },
+      // "Smith believes that" with a statement, "Ann believes that" with a
+      // person and a statement: the statement comes last.
+      ([first @ .., p], Some(g)) if first.len() < 2 && p.ty().is_bool() && (takes_clause(g) || !first.is_empty()) => {
+        let inner = if matches!(p.view(), View::Free(n, _) if self.scope.iter().any(|v| **v == **n)) {
+          atomf(self.text(p))
+        } else {
+          self.sent(p)
+        };
+        let that = if takes_clause(g) { "" } else { " that" };
+        let body = if inner.lv == 2 && !inner.open { paren(&inner.s) } else { inner.s };
+        let (yes, no) = match first {
+          [a] => {
+            let a = self.text(a);
+            (format!("{a} {}", agree(&a, g)), negate_vp(g).map(|n| format!("{a} {}", agree(&a, &n))))
+          },
+          _ => (g.to_string(), None),
+        };
+        let sentence = |s: String| format!("{s}{that} {body}");
+        Atom {
+          f: Frag {
+            s: sentence(yes),
+            lv: 2,
+            open: true,
+          },
+          neg: no.map(sentence),
+        }
+      },
       ([a], Some(g)) => {
         let a = self.text(a);
         Atom {
@@ -1173,9 +1233,12 @@ impl<'a> Cx<'a> {
             let one = args.len() == 1 && arith(args[0]).is_none();
             let args: Vec<String> = args.iter().map(|a| self.text(a)).collect();
             // "the father of Ann", "the father of the father of Ann".
-            let leads = [" of", " to", " from", " for", " in", " at", " on", " by", " with"]
-              .iter()
-              .any(|p| name.ends_with(p));
+            let leads = [
+              " of", " to", " from", " for", " in", " at", " on", " by", " with", " against", " about", " over", " under", " between",
+              " toward", " before", " after", " behind", " near", " than",
+            ]
+            .iter()
+            .any(|p| name.ends_with(p));
             match (name.contains(' '), one && leads) {
               (true, true) => format!("{name} {}", args[0]),
               (true, false) => format!("{name} ({})", args.join(", ")),

@@ -130,3 +130,82 @@ fn different_values_make_different_things() {
   let out = go(why(), &src);
   assert!(out.contains("all expectations met"), "{out}");
 }
+
+#[test]
+fn chances_that_come_to_the_same_are_read_as_written() {
+  let src = "a: the first coin lands heads\nb: the second coin lands heads\nprem A: chance (a) = 50%\nprem B: chance (b) = 50%\n\
+    prem I: chance (a and b) = chance (a) * chance (b)\nclm Q: chance (a and b) = 25%\nclm H: chance (a) * 2 = 1\nrfte N: chance (a and b) * 4 = 2\n";
+  let out = go(Command::Read, src);
+  let line = |label: &str| {
+    out
+      .lines()
+      .find(|l| l.contains(label))
+      .unwrap_or_default()
+      .to_string()
+  };
+  assert!(line("clm Q").ends_with("the second coin lands heads is 25%."), "{out}");
+  assert!(line("clm H").ends_with("times 2 is 1."), "{out}");
+  assert!(line("prem A").ends_with("is 50%."), "{out}");
+  let out = go(why(), src);
+  assert!(out.contains("all expectations met"), "{out}");
+}
+
+#[test]
+fn only_needed_premises_are_listed() {
+  let src = "a: it rains\nb: the ground is wet\nc: the sprinkler is on\nprem A: chance (a) = 30%\nprem B: chance (b given a) = 90%\n\
+    clm W: chance (a and c) <= 30%\n";
+  let out = go(why(), src);
+  assert!(out.contains("Follows from A.\n") && out.contains("Not used: B."), "{out}");
+}
+
+#[test]
+fn sentences_about_it_are_denied_in_english() {
+  let out = go(Command::Read, "rain: it rains\nprem P: not rain\n");
+  assert!(out.contains("It does not rain."), "{out}");
+}
+
+const BIRDS: &str = "'a tweety: Tweety\n'a opus: Opus\n'a -> bool bird: is a bird\n'a -> bool flies: can fly\n\
+  rule Birds: every x. bird x => flies x\nprem A: bird tweety and bird opus\n";
+
+#[test]
+fn a_counterexample_defeats_a_rule_only_for_that_thing() {
+  let src = format!("{BIRDS}prem B: not flies opus\nclm T: flies tweety\nrfte O: flies opus\n");
+  let out = go(why(), &src);
+  assert!(out.contains("T  accepted") && out.contains("O  rejected"), "{out}");
+}
+
+#[test]
+fn a_stronger_rule_defeats_a_weaker_one_only_where_it_applies() {
+  let src = format!(
+    "'a -> bool penguin: is a penguin\n{BIRDS}rule Pen: every x. penguin x => not flies x\npref Pen over Birds\nprem P: penguin opus\n\
+      clm T: flies tweety\nclm O: not flies opus\nclm All: every x. penguin x => not flies x\n"
+  );
+  let out = go(Command::Check(Flags::all()), &src);
+  assert!(out.contains("all expectations met"), "{out}");
+}
+
+#[test]
+fn a_suggested_preference_names_rules_as_the_file_does() {
+  let src =
+    format!("'a -> bool penguin: is a penguin\n{BIRDS}rule Pen: every x. penguin x => not flies x\nprem P: penguin opus\nqstn O: flies opus\n");
+  let out = go(Command::Check(Flags::all()), &src);
+  assert!(out.contains("O  undecided") && out.contains("pref Pen over Birds"), "{out}");
+  assert!(
+    !out
+      .lines()
+      .any(|l| l.trim().starts_with("pref ") && l.contains(", for ")),
+    "{out}"
+  );
+}
+
+#[test]
+fn words_about_statements() {
+  let src = "'p smith: Smith\n'p -> bool job: will get the job\n'p -> bool -> bool believes: believes that\nbool -> bool knows: Smith knows that\n\
+    prem K: every q. knows q = (q and believes smith q)\nprem B: believes smith (some x. job x)\nprem J: job smith\nclm C: knows (some x. job x)\n";
+  let out = go(why(), src);
+  assert!(out.contains("C  proved  Smith knows that something will get the job."), "{out}");
+  assert!(
+    go(Command::Read, src).contains("Smith believes that something will get the job."),
+    "{out}"
+  );
+}

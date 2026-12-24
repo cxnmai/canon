@@ -140,7 +140,7 @@ fn failed_duty_claims_get_missing_premises_like_plain_claims() {
     clm G: ought prevented famine\n";
   let (_, out) = run(src, flags(false, true, false));
   assert!(out.contains("It would follow with one more premise"), "{out}");
-  assert!(out.contains("does not cost something comparable"), "{out}");
+  assert!(out.contains("does not cost anything comparable"), "{out}");
 }
 
 #[test]

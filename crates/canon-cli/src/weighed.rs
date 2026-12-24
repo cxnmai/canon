@@ -148,6 +148,19 @@ fn one(f: &mut Loaded, i: usize, choice: &Choice, flags: Flags) -> Result<Row, S
               .any(|(_, by)| by.iter().any(|b| b == label))
         })
         .collect();
+      // A rule weighed for several things is unused when it is used for none.
+      let mut listed: Vec<&str> = Vec::new();
+      for label in unused.iter().map(|l| rule_of(l)) {
+        let all = theory
+          .items
+          .iter()
+          .filter(|it| rule_of(&it.label) == label)
+          .all(|it| unused.contains(&it.label.as_str()));
+        if all && !listed.contains(&label) {
+          listed.push(label);
+        }
+      }
+      let unused = listed;
       if both.iter().any(|x| !x.arguments.is_empty()) && !unused.is_empty() {
         row.why.push(
           flags
@@ -190,6 +203,12 @@ fn support_args(a: &Assessment) -> Vec<usize> {
     .copied()
     .filter(|&i| !a.arguments[i].uses.iter().any(objection))
     .collect()
+}
+
+/// The rule, as the file names it, that `label` is an instance of (`Design,
+/// for the eye`); any other label is its own.
+fn rule_of(label: &str) -> &str {
+  label.split_once(", for ").map_or(label, |(rule, _)| rule)
 }
 
 /// Critical questions still open: the engine's standing exceptions (rules in
@@ -377,6 +396,10 @@ fn why(f: &Loaded, th: &Theory, a: &Assessment, d: &Decisiveness, opposite: Opti
                 .any(|&i| o.arguments[i].status == Status::In && o.arguments[i].uses.iter().any(|u| u == l))
             })
             .collect();
+          // An instance says which case of the rule it is; the rule itself
+          // need not be named again.
+          let instance_of = |rule: &str| uses.iter().any(|u| *u != rule && rule_of(u) == rule);
+          let uses: Vec<&str> = uses.iter().copied().filter(|u| !instance_of(u)).collect();
           let resting = if uses.is_empty() {
             String::new()
           } else {
@@ -445,7 +468,12 @@ fn outcome_word(
 /// against the claim.
 fn fix(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment, d: &Decisiveness, st: Style) -> Result<Vec<String>, String> {
   let mut out = Vec::new();
-  let kind = |label: &str| a.kinds.iter().find(|(k, _)| k == label).map(|(_, k)| *k);
+  let kind = |label: &str| {
+    a.kinds
+      .iter()
+      .find(|(k, _)| rule_of(k) == label)
+      .map(|(_, k)| *k)
+  };
   // A preference only matters between an item of an argument and an item of
   // an argument it attacks or is attacked by, and only some can be written:
   // not over a rate applied to one thing or a built-in premise (no line
@@ -465,13 +493,14 @@ fn fix(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment, d: &Decisivene
       let Some(item) = &n.against else { continue };
       for w in &n.uses {
         for (s, w) in [(item, w), (w, item)] {
+          let (s, w) = (&rule_of(s).to_string(), &rule_of(w).to_string());
           if s != w
             && writable(s, w)
             && !pairs.iter().any(|(s2, w2)| s2 == s && w2 == w)
-            && !th
-              .preferences
-              .iter()
-              .any(|(a2, b2)| (a2 == s && b2 == w) || (a2 == w && b2 == s))
+            && !th.preferences.iter().any(|(a2, b2)| {
+              let (a2, b2) = (rule_of(a2), rule_of(b2));
+              (a2 == s && b2 == w) || (a2 == w && b2 == s)
+            })
           {
             pairs.push((s.clone(), w.clone()));
           }
@@ -483,7 +512,20 @@ fn fix(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment, d: &Decisivene
   let mut prefs = Vec::new();
   for (s, w) in &pairs {
     let mut t = th.clone();
-    t.preferences.push((s.clone(), w.clone()));
+    // As the file would write it: for every instance of a rule.
+    let of = |rule: &str| -> Vec<String> {
+      th.items
+        .iter()
+        .map(|it| &it.label)
+        .filter(|l| rule_of(l) == rule)
+        .cloned()
+        .collect()
+    };
+    for a in of(s) {
+      for b in of(w) {
+        t.preferences.push((a.clone(), b));
+      }
+    }
     let b = status_under(&t, a).map_err(|x| x.to_string())?;
     if b != a.status {
       // Putting something above a premise doubts a stated fact: list
@@ -539,7 +581,13 @@ fn fix(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment, d: &Decisivene
 /// of support still in play.
 fn questions(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment) -> Result<Vec<String>, String> {
   let mut out = Vec::new();
-  let open = open_questions(a, th);
+  let mut open = open_questions(a, th);
+  let mut asked: Vec<&Term> = Vec::new();
+  open.retain(|x| {
+    let new = !asked.contains(&&x.statement);
+    asked.push(&x.statement);
+    new
+  });
   let verdict = status_word(a.status);
   if open.is_empty() {
     out.push("No open questions: every critical question is answered by what the file states.".into());
@@ -575,7 +623,14 @@ fn questions(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment) -> Resul
       } else {
         format!("not {formula}")
       };
-      out.push(format!("[ ] Q{q} (rule {}): {}", x.rule, say(&f.l, &f.glosses, &x.statement)));
+      // An exception without the rule's variables is one question, whatever
+      // thing the rule is weighed for.
+      let about_all = f
+        .entries
+        .iter()
+        .any(|en| matches!(&en.kind, Kindof::Unless(u, vars) if vars.is_empty() && u.label == rule_of(&x.label)));
+      let rule = if about_all { rule_of(&x.rule) } else { &x.rule };
+      out.push(format!("[ ] Q{q} (rule {rule}): {}", say(&f.l, &f.glosses, &x.statement)));
       out.push(format!("      yes, it holds  ->  obj Q{q}: {formula}"));
       out.push(format!("      no, it fails   ->  prem A{q}: {neg}"));
     }

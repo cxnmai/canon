@@ -224,6 +224,7 @@ fn negated_verb_phrases_are_english() {
     ("always votes", "does not always vote"),
     ("organizes", "does not organize"),
     ("cannot swim", "can swim"),
+    ("sacrifices something of worth", "does not sacrifice anything of worth"),
     ("is not tall", "is tall"),
   ] {
     assert_eq!(no(vp).as_deref(), Some(want), "{vp}");

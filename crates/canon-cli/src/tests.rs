@@ -816,7 +816,7 @@ fn chances_are_proved_and_refuted_with_the_true_value() {
   let (ok, out) = run(&src, why());
   assert!(ok, "{out}");
   assert!(out.contains("Low   proved"), "{out}");
-  assert!(out.contains("Follows from Base, Hit and False."), "{out}");
+  assert!(out.contains("Follows from Base and False."), "{out}");
   assert!(
     out.contains("In 0.99% of cases, both the patient is sick and the test is positive."),
     "{out}"

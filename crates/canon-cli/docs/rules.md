@@ -208,7 +208,8 @@ Canon offers the options without choosing for you.
 ## An exception about one thing
 
 A rule over everything, `every x. ...`, is weighed once for each named
-thing of its type. An `unl` can use the rule's own variable, by the name the
+thing of its type when something stated can defeat it. A bird that does not
+fly defeats "birds fly" for that bird and no other. An `unl` can use the rule's own variable, by the name the
 rule gave it, to defeat the rule only for the things it holds for:
 
 ```cn
@@ -234,12 +235,12 @@ thing, and each is labelled in the output: `Design, for the eye`.
 ```output check --why example.cn
 WatchMade  accepted     Paley's watch was designed.
   Accepted: 1 line of support stands. 1 critical question is still open and counts in its favour (`--questions` lists it).
-  Not used: Eye and Design, for the eye.
+  Not used: Eye.
 
 EyeMade    unsupported  The eye was designed.
   Unsupported: every line of support is taken out; its opposite is not accepted either.
   Lines of support: via Design, for the eye: taken out by the exception to Design, for the eye (The eye grew by itself, without a maker).
-  Not used: Watch and Design, for Paley's watch.
+  Not used: Watch.
 
 example.cn: all expectations met.
 ```

@@ -496,8 +496,12 @@ pub fn assess(l: &Logic, th: &Theory, claim: &Term) -> Result<Assessment, ArgueE
   for n in &nodes {
     todo.extend(n.s.iter().copied());
   }
-  // Every item gets its attackers, so "undefeated" is known for all of them.
-  todo.extend(0..th.items.len());
+  // Which exceptions are settled depends on which items are undefeated, so
+  // then every item gets its attackers; otherwise only what bears on the
+  // claim does.
+  if !th.exceptions.is_empty() {
+    todo.extend(0..th.items.len());
+  }
   let mut processed = BTreeSet::new();
   while let Some(a) = todo.pop_front() {
     if !processed.insert(a) {

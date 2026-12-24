@@ -2,7 +2,7 @@
 //! countermodel, or neither within the search bound.
 
 use crate::check::{Flags, Row};
-use crate::lint::{contradict, contradiction};
+use crate::lint::{contradict, contradiction, trimmed};
 use crate::load::{Expect, Kindof, Loaded, depends_on, headed, is_builtin};
 use crate::pivots;
 use crate::say::{and_list, model, say};
@@ -56,6 +56,7 @@ pub fn run(f: &mut Loaded, i: usize, flags: Flags) -> Result<Vec<Row>, String> {
 
 fn one(f: &mut Loaded, selected: &[Premise], claim: &Term, expect: Expect, flags: Flags) -> Result<Row, String> {
   let stated: Vec<Term> = selected.iter().map(|p| p.statement.clone()).collect();
+  let sure_matters = selected.iter().any(|p| f.confidence(&p.label).is_some());
   let l = &mut f.l;
   let opposite = l.opposite(claim).map_err(e)?;
   let result = match l.prove(&stated, claim).map_err(e)? {
@@ -72,6 +73,14 @@ fn one(f: &mut Loaded, selected: &[Premise], claim: &Term, expect: Expect, flags
         Outcome::NoModel(s) => Deduced::Unknown(s),
       },
     },
+  };
+  // What the report lists should all be needed. With confidences, the
+  // proof with the least doubt is looked for instead (`confidence::sure`).
+  let listed = flags.why || flags.questions || flags.proof;
+  let result = match result {
+    Deduced::Proved(th) if listed && !sure_matters => Deduced::Proved(trimmed(l, th)?),
+    Deduced::Opposite(th, c) if listed => Deduced::Opposite(trimmed(l, th)?, c),
+    other => other,
   };
   let mut row = Row {
     verdict: match result {

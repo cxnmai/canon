@@ -8,7 +8,7 @@ use crate::say::{and_list, say};
 use canon_argue::{Kind, Theory};
 use canon_audit::readings::variants;
 use canon_audit::{Outcome, Premise, consistency, countermodel};
-use canon_kernel::{Term, Type, View};
+use canon_kernel::{Term, Thm, Type, View};
 use canon_logic::Logic;
 use canon_syntax::Percent;
 use std::collections::BTreeSet;
@@ -19,17 +19,45 @@ use std::collections::BTreeSet;
 pub fn contradiction(l: &Logic, premises: &[Premise]) -> Result<Option<Vec<String>>, String> {
   let stated: Vec<Term> = premises.iter().map(|p| p.statement.clone()).collect();
   let falsum = l.konst("F").map_err(|e| format!("{e:?}"))?;
-  Ok(
-    l.prove(&stated, &falsum)
-      .map_err(|e| format!("{e:?}"))?
-      .map(|th| {
-        premises
-          .iter()
-          .filter(|p| th.hyps().contains(&p.statement))
-          .map(|p| p.label.clone())
-          .collect()
-      }),
-  )
+  let Some(th) = l.prove(&stated, &falsum).map_err(|e| format!("{e:?}"))? else {
+    return Ok(None);
+  };
+  let th = trimmed(l, th)?;
+  Ok(Some(
+    premises
+      .iter()
+      .filter(|p| th.hyps().contains(&p.statement))
+      .map(|p| p.label.clone())
+      .collect(),
+  ))
+}
+
+/// The most premises a proof may use for `trimmed` to look for one too many.
+const MAX_TRIMMED: usize = 12;
+
+/// A proof of the same from fewer premises, when one that `th` rests on can
+/// be left out: the prover uses what it finds first, not the least it needs.
+pub fn trimmed(l: &Logic, mut th: Thm) -> Result<Thm, String> {
+  let mut hyps: Vec<Term> = th.hyps().to_vec();
+  if hyps.len() > MAX_TRIMMED {
+    return Ok(th);
+  }
+  let mut i = 0;
+  while i < hyps.len() {
+    let mut rest = hyps.clone();
+    rest.remove(i);
+    match l.prove(&rest, th.concl()).map_err(|e| format!("{e:?}"))? {
+      Some(shorter) => {
+        rest.retain(|h| shorter.hyps().contains(h));
+        // What came before `i` may be gone too; none of it need be tried again.
+        i = hyps[..i].iter().filter(|h| rest.contains(h)).count();
+        hyps = rest;
+        th = shorter;
+      },
+      None => i += 1,
+    }
+  }
+  Ok(th)
 }
 
 /// Whether `t` states a duty or a permission.
@@ -408,14 +436,6 @@ fn quotes(f: &Loaded, out: &mut Vec<String>) -> Result<(), String> {
     };
     let words = quote_words(q);
     let ops = operators(&f.l, &f.l.unlift(formula))?;
-    let norm = normative(formula);
-    if !norm && let Some(w) = words.iter().find(|w| NORMS.contains(&w.as_str())) {
-      out.push(format!(
-        "line {}: {head}: the source says \"{w}\", but the formula has no `ought` or `may`. Compare them with `canon read`.",
-        e.line
-      ));
-    }
-    let has = |set: &[&str]| set.iter().all(|o| ops.contains(*o));
     let mut free = BTreeSet::new();
     formula.free_vars(&mut free);
     // What the words of the formula say themselves needs no operator
@@ -425,6 +445,18 @@ fn quotes(f: &Loaded, out: &mut Vec<String>) -> Result<(), String> {
       .filter_map(|(n, _)| f.glosses.0.get(&**n))
       .flat_map(|g| quote_words(g))
       .collect();
+    let norm = normative(formula);
+    if !norm
+      && let Some(w) = words
+        .iter()
+        .find(|w| NORMS.contains(&w.as_str()) && !said.contains(w))
+    {
+      out.push(format!(
+        "line {}: {head}: the source says \"{w}\", but the formula has no `ought` or `may`. Compare them with `canon read`.",
+        e.line
+      ));
+    }
+    let has = |set: &[&str]| set.iter().all(|o| ops.contains(*o));
     for cue in &CUES {
       // `unl` itself says "unless".
       if matches!(e.kind, Kindof::Unless(..)) && cue.needs == ["imp"] {

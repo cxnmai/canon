@@ -142,7 +142,7 @@ clm C: chance (not a) = 70%
 ```
 
 ```output check --proof chance.cn
-C  proved  The chance that it is not the case that it rains is 70%.
+C  proved  The chance that it does not rain is 70%.
   Claim: chance (not a) = 70%
   Rests on: R.
   Not used: C.

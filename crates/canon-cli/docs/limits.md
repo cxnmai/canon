@@ -258,6 +258,36 @@ C  unknown  7 is a lucky number.
 function.cn: all expectations met.
 ```
 
+### Belief, knowledge and other words about statements
+
+A word may take a statement (`'p -> bool -> bool believes: believes that`),
+and Canon reads `believes ann rain` as "Ann believes that it rains". To
+Canon a statement is only true or false, so any two true statements are the
+same statement. It never shows that someone believes one truth and not
+another:
+
+```cn
+'p ann: Ann
+'p -> bool -> bool believes: believes that
+rain: it rains
+wet: the ground is wet
+prem R: rain and wet
+prem A: believes ann rain
+qstn C: believes ann wet
+```
+
+```output check --why belief.cn
+C  unknown  Ann believes that the ground is wet.
+  No proof found, and no counterexample with up to 3 thing(s).
+
+belief.cn: all expectations met.
+```
+
+An argument that turns on this difference (Ann believes the morning star is
+bright, not that the evening star is) cannot be told in this way. Use a word
+of its own for each thing believed, or a type of claims (`'claim -> bool
+true_: is true`, `'p -> 'claim -> bool believes: believes`).
+
 ## Where the rules reach
 
 ### Chances linked through at most 12 statements
@@ -297,7 +327,10 @@ Q  unsupported  Some person flies.
 instances.cn: all expectations met.
 ```
 
-Name the thing the premise is about (`'person ann: Ann`, `bird ann`).
+Name the thing the premise is about (`'person ann: Ann`, `bird ann`). The
+same goes for a rule that other statements contradict for some thing. Such a
+rule is weighed for at most 64 things (or pairs of things); with more, it is
+weighed as a whole, and one counterexample defeats it for all.
 
 ### Confidence and weighed goals
 

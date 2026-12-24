@@ -114,6 +114,10 @@ pub struct Declared<'a> {
   pub statement: &'a Term,
 }
 
+/// The most instances a rule is weighed in when only what contradicts it
+/// calls for instances.
+const MAX_INSTANCES: usize = 64;
+
 /// The most combinations of readings one goal is checked under.
 pub const MAX_COMBINATIONS: usize = 16;
 
@@ -253,8 +257,9 @@ impl Loaded {
   }
 
   /// Everything a weighed goal at entry `upto` weighs under `choice`. A rule
-  /// whose exceptions name its variables is weighed one instance per named
-  /// thing, so an exception defeats only the instances it holds for.
+  /// over everything that something stated can defeat is weighed one instance
+  /// per named thing, so what defeats it for one thing leaves it standing for
+  /// the others.
   pub fn theory(&self, upto: usize, choice: &Choice) -> Result<Theory, String> {
     let (th, per) = self.theory_of(upto, |p| p.visible(choice));
     self.instantiate(th, &per)
@@ -311,8 +316,23 @@ impl Loaded {
     (th, per)
   }
 
-  /// `th` with each rule that has exceptions about its variables (`per`:
-  /// exception label and the variables it names) replaced by its instances
+  /// Whether something else stated shows that rule `it` does not hold for
+  /// everything.
+  fn defeasible(&self, th: &Theory, it: &Item) -> Result<bool, String> {
+    let e = |x: canon_logic::LogicError| format!("{x:?}");
+    let others: Vec<Term> = th
+      .items
+      .iter()
+      .filter(|o| o.label != it.label)
+      .map(|o| o.statement.clone())
+      .collect();
+    let denied = self.l.opposite(&it.statement).map_err(e)?;
+    Ok(self.l.prove(&others, &denied).map_err(e)?.is_some())
+  }
+
+  /// `th` with each rule that can be defeated for some thing (it has
+  /// exceptions about its variables, `per`: exception label and the variables
+  /// it names; or other statements contradict it) replaced by its instances
   /// over the named things of each such variable's type, and its exceptions
   /// and preferences carried over to each instance. An instance reads
   /// `Design, for the eye`.
@@ -330,14 +350,19 @@ impl Loaded {
         .filter(|x| x.rule == it.label)
         .filter_map(|x| per.iter().find(|(l, _)| *l == x.label).map(|(_, v)| v))
         .collect();
-      if it.kind != Kind::Rule || named.is_empty() {
+      let (chain, body) = if it.kind == Kind::Rule {
+        peel(&it.statement)?
+      } else {
+        (Vec::new(), it.statement.clone())
+      };
+      let contested = !chain.is_empty() && self.defeasible(&th, it)?;
+      if named.is_empty() && !contested {
         out.items.push(it.clone());
         continue;
       }
-      let (chain, body) = peel(&it.statement)?;
       let used: Vec<&(String, Term)> = chain
         .iter()
-        .filter(|(h, _)| named.iter().any(|v| v.contains(h)))
+        .filter(|(h, _)| contested || named.iter().any(|v| v.contains(h)))
         .collect();
       if named
         .iter()
@@ -360,6 +385,10 @@ impl Loaded {
               .map(move |w| t.iter().copied().chain([w]).collect())
           })
           .collect();
+      }
+      if named.is_empty() && (tuples.is_empty() || tuples.len() > MAX_INSTANCES) {
+        out.items.push(it.clone());
+        continue;
       }
       let phrase = |t: &[&Word], by_name: bool| -> String {
         let said = |w: &Word| match self.glosses.0.get(&w.name) {
@@ -415,6 +444,12 @@ impl Loaded {
         });
         stands.push((label.clone(), consts));
         labels.push(label);
+      }
+      // A rule that wins over something may also support a claim about
+      // everything.
+      if named.is_empty() && th.preferences.iter().any(|(s, _)| *s == it.label) {
+        out.items.push(it.clone());
+        labels.push(it.label.clone());
       }
       split.push((it.label.clone(), labels));
     }
