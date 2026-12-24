@@ -12,11 +12,11 @@ use std::collections::BTreeSet;
 
 /// The built-in premise of a file that uses `ought`, `may` or `always`: the
 /// case's duties can all be met together (some situation meets all of them).
-pub const SERIAL: &str = "D";
+pub const SERIAL: &str = "Duties";
 
 /// The built-in premise of a file that uses chances: there are cases at all
 /// (the cells' total weight is positive).
-pub const CASES: &str = "C";
+pub const CASES: &str = "Chances";
 
 /// Whether `label` names a built-in premise, not one the file states.
 pub fn is_builtin(l: &Logic, label: &str) -> bool {

@@ -48,7 +48,7 @@ line 10  prem Bo                    Both Bo is a teacher and Bo is retired.
 line 11  clm AnnVotes               Ann votes.
 line 12  clm BoAbstains             Bo does not vote.
 line 13  rfte BoVotes               Bo votes.
-built in: prem C: chances are shares of the cases there are, and there are some.
+built in: prem Chances: chances are shares of the cases there are, and there are some.
 ```
 
 `Most:ann` is 80% sure and says "if Ann is a teacher, then Ann votes".

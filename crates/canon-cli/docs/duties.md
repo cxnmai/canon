@@ -71,7 +71,7 @@ line 4  prem Ban   Dana ought not to pay the fine.
 line 5  prem Perm  Dana may pay the fine.
 line 6  prem Free  Dana need not pay the fine.
 line 7  prem Some  Not in every situation is it so that Dana pays the fine.
-built in: prem D: the case's duties can all be met together.
+built in: prem Duties: the case's duties can all be met together.
 ```
 
 (These premises contradict each other; they are here only to be read.)
@@ -114,9 +114,9 @@ requires both, `ought (a or b)` requires that at least one hold.
 
 ## Duties can be kept together or not
 
-Canon adds one premise to every file with duties, `D`: the case's duties
+Canon adds one premise to every file with duties, `Duties`: the case's duties
 can all be met together. You never write it, and `canon read` prints it as
-`built in: prem D`. Two things follow.
+`built in: prem Duties`. Two things follow.
 
 An `ought` implies the matching `may`: whatever is required is allowed.
 

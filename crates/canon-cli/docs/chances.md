@@ -30,7 +30,7 @@ line 6  prem Miss  The chance that the test comes back positive given that the p
 line 7  rfte Doom  The chance that the patient has the disease given that the test comes back positive is more than 50%.
 line 8  clm Low    The chance that the patient has the disease given that the test comes back positive is less than 20%.
 line 9  clm Sum    The chance that the patient has the disease plus the chance that the patient does not have the disease is 100%.
-built in: prem C: chances are shares of the cases there are, and there are some.
+built in: prem Chances: chances are shares of the cases there are, and there are some.
 ```
 
 The disease is rare, the test catches almost every case and wrongly flags
@@ -186,10 +186,10 @@ example.cn: all expectations met.
 
 ## What Canon assumes
 
-Canon adds one premise to every file with chances, `C`: chances are
+Canon adds one premise to every file with chances, `Chances`: chances are
 shares of the cases there are, and there are some. It is why chances add
 up to 100%, and why a case that is both `A` and `B` is also `A`. `canon
-read` prints it as `built in: prem C`, so you cannot name a premise `C`.
+read` prints it as `built in: prem Chances`, so you cannot name a premise `Chances`.
 
 ## Counterexamples as case tables
 

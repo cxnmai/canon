@@ -99,6 +99,21 @@ fn finish(s: &str, symbol_a: bool) -> String {
   out
 }
 
+/// How many places for arguments a meaning marks: `gives _ to _`.
+fn blanks(gloss: &str) -> usize {
+  gloss.split(' ').filter(|w| *w == "_").count()
+}
+
+/// The meaning with its blanks filled in order.
+fn fill(gloss: &str, args: &[String]) -> String {
+  let mut next = args.iter();
+  let words: Vec<&str> = gloss
+    .split(' ')
+    .map(|w| if w == "_" { next.next().map_or(w, String::as_str) } else { w })
+    .collect();
+  words.join(" ")
+}
+
 /// Whether a meaning ends where a statement goes: "Smith believes that".
 fn takes_clause(gloss: &str) -> bool {
   [" that", " whether", " if"]
@@ -805,6 +820,10 @@ impl<'a> Cx<'a> {
     let g = self.gloss(n)?.to_string();
     match args.as_slice() {
       [a] => Some((self.text(a), g)),
+      [a, rest @ ..] if blanks(&g) == rest.len() => {
+        let rest: Vec<String> = rest.iter().map(|x| self.text(x)).collect();
+        Some((self.text(a), fill(&g, &rest)))
+      },
       [a, b] => {
         let (a, b) = (self.text(a), self.text(b));
         Some((a, format!("{g} {b}")))
@@ -823,7 +842,13 @@ impl<'a> Cx<'a> {
     match f.view() {
       View::Free(n, _) | View::Const(n, _) => self.gloss(n).map(str::to_string),
       View::Comb(r, a0) if is_var(a0, x) => match r.view() {
-        View::Free(n, _) | View::Const(n, _) => self.gloss(n).map(|g| format!("{g} itself")),
+        View::Free(n, _) | View::Const(n, _) => self.gloss(n).map(|g| {
+          if blanks(g) == 1 {
+            fill(g, &["itself".to_string()])
+          } else {
+            format!("{g} itself")
+          }
+        }),
         _ => None,
       },
       _ => None,
@@ -1110,6 +1135,16 @@ impl<'a> Cx<'a> {
             open: true,
           },
           neg: no.map(sentence),
+        }
+      },
+      // `gives _ to _`: the first argument is the subject, the others fill
+      // the blanks in order.
+      ([a, rest @ ..], Some(g)) if blanks(g) > 0 && blanks(g) == rest.len() => {
+        let a = self.text(a);
+        let rest: Vec<String> = rest.iter().map(|x| self.text(x)).collect();
+        Atom {
+          f: atomf(format!("{a} {}", agree(&a, &fill(g, &rest)))),
+          neg: negate_vp(g).map(|n| format!("{a} {}", agree(&a, &fill(&n, &rest)))),
         }
       },
       ([a], Some(g)) => {

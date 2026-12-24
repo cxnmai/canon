@@ -70,6 +70,24 @@ An arrow chain ending in `bool` is a property or relation, as many
 arguments as arrows. It can take any kind of thing: `'person -> 'drug ->
 bool prescribed: is prescribed`.
 
+The first argument is the subject of the sentence. Mark with `_` where the
+others go; without a mark, a second one goes at the end:
+
+```cn
+'person ann: Ann
+'person bo: Bo
+'thing book: the book
+'person -> 'thing -> 'person -> bool gives: gives _ to _
+'person -> 'person -> bool calls: calls _ back
+prem Gift: gives ann book bo
+prem Call: not calls bo ann
+```
+
+```output read
+line 6  prem Gift  Ann gives the book to Bo.
+line 7  prem Call  Bo does not call Ann back.
+```
+
 ## Numbers
 
 `num` is a whole number: 0, 1, 2, and so on. A word of type `'person ->

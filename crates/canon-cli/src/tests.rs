@@ -619,7 +619,7 @@ fn countermodels_show_the_situations_where_duties_are_met() {
 #[test]
 fn deontic_words_are_reserved() {
   assert!(load("'thing ideal\nprem P: ought ideal = ideal\n").is_err());
-  assert!(load("x: x\nprem D: ought x\n").is_err());
+  assert!(load("x: x\nprem Duties: ought x\n").is_err());
   assert!(load("def d := \\x : bool. ought x\n").is_err());
 }
 
@@ -866,7 +866,7 @@ fn chance_syntax_errors() {
   assert!(bad("prem P: chance a = 5%").contains("write chance with parentheses"));
   assert!(bad("prem P: a given b").contains("`given` only goes inside a chance"));
   assert!(bad("prem P: chance (a) = 5").contains("write 50% for a percentage"));
-  assert!(bad("prem C: chance (a) = 5%").contains("built-in premise"));
+  assert!(bad("prem Chances: chance (a) = 5%").contains("built-in premise"));
   assert!(bad("prem P: chance (ought a) = 5%").contains("puts ought, may or always inside a chance"));
   let many: Vec<String> = (0..13).map(|i| format!("e{i}")).collect();
   let thirteen: String = many

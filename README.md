@@ -54,6 +54,8 @@ cargo install --path crates/canon-cli
 
 All documentation is contained within the CLI. Use or point your agent at `canon --help` to navigate it.
 
+[FEATURES.md](FEATURES.md) lists what Canon can't do yet and what would help most.
+
 ## License
 
 Canon is released under the [MIT License](LICENSE).

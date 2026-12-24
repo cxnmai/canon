@@ -209,3 +209,18 @@ fn words_about_statements() {
     "{out}"
   );
 }
+
+#[test]
+fn a_meaning_marks_where_its_arguments_go() {
+  let src = "'p ann: Ann\n'p bo: Bo\n'o book: the book\n'p -> 'o -> 'p -> bool gives: gives _ to _\n'p -> 'p -> bool calls: calls _ back\n\
+    prem A: gives ann book bo\nprem B: not gives bo book ann\nprem C: not calls bo ann\nprem D: ought (gives ann book bo)\n";
+  let out = go(Command::Read, src);
+  for said in [
+    "Ann gives the book to Bo.",
+    "Bo does not give the book to Ann.",
+    "Bo does not call Ann back.",
+    "Ann ought to give the book to Bo.",
+  ] {
+    assert!(out.contains(said), "{said}: {out}");
+  }
+}
