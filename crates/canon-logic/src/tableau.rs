@@ -33,6 +33,9 @@ const MAX_LEMMAS: usize = 700;
 const MAX_WITNESSES: usize = 24;
 /// Equality lemmas per round.
 const MAX_EQUALITIES: usize = 300;
+/// The same in a file that counts, where which things are the same is most of
+/// the problem.
+const MAX_EQUALITIES_COUNTING: usize = 4000;
 /// Number comparisons among which pairs that exclude each other are looked for.
 const MAX_PAIRED: usize = 40;
 /// Number comparisons among which triples that do are looked for too.
@@ -242,11 +245,23 @@ impl Logic {
       atoms.0.retain(|a| !self.is_quantified(a));
       atoms.0
     };
+    let limit = if self.counted_things() > 0 {
+      MAX_EQUALITIES_COUNTING
+    } else {
+      MAX_EQUALITIES
+    };
+    let known = |entries: &[Entry]| {
+      entries
+        .iter()
+        .map(|e| e.term.clone())
+        .collect::<std::collections::BTreeSet<Term>>()
+    };
     let mut have = 0;
     for _ in 0..3 {
+      let mut seen = known(entries);
       let before = have;
-      for term in self.equality_lemmas(&atoms_of(entries), false, MAX_EQUALITIES)? {
-        if have < MAX_EQUALITIES && !entries.iter().any(|e| e.term == term) {
+      for term in self.equality_lemmas(&atoms_of(entries), false, limit)? {
+        if have < limit && seen.insert(term.clone()) {
           have += 1;
           entries.push(Entry {
             term: term.clone(),

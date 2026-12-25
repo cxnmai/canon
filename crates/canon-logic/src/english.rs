@@ -537,6 +537,77 @@ fn noun_of(vp: &str) -> Option<&str> {
     .or_else(|| vp.strip_prefix("is an "))
 }
 
+/// Verb phrases in a row: `votes and drives`, `votes, drives, and sings`.
+fn join_vps(mut vps: Vec<String>, word: &str) -> String {
+  let last = vps.pop().unwrap_or_default();
+  match vps.as_slice() {
+    [] => last,
+    [one] => format!("{one} {word} {last}"),
+    _ => format!("{}, {word} {last}", vps.join(", ")),
+  }
+}
+
+/// A noun phrase about several: "teachers", "members of the party".
+fn plural(noun: &str) -> String {
+  const SPECIAL: [(&str, &str); 14] = [
+    ("person", "people"),
+    ("man", "men"),
+    ("woman", "women"),
+    ("child", "children"),
+    ("foot", "feet"),
+    ("tooth", "teeth"),
+    ("mouse", "mice"),
+    ("life", "lives"),
+    ("wife", "wives"),
+    ("thief", "thieves"),
+    ("hypothesis", "hypotheses"),
+    ("crisis", "crises"),
+    ("criterion", "criteria"),
+    ("phenomenon", "phenomena"),
+  ];
+  const AFTER: [&str; 12] = ["of", "in", "on", "at", "to", "for", "from", "with", "by", "who", "that", "which"];
+  let words: Vec<&str> = noun.split(' ').collect();
+  let head = words
+    .iter()
+    .position(|w| AFTER.contains(w))
+    .unwrap_or(words.len())
+    .saturating_sub(1);
+  let w = words[head];
+  let vowel = |c: char| "aeiou".contains(c);
+  let many = if let Some((_, p)) = SPECIAL.iter().find(|(s, _)| *s == w) {
+    (*p).to_string()
+  } else if let Some(stem) = w
+    .strip_suffix("man")
+    .filter(|s| s.len() > 2 && *s != "hu" && *s != "Ger")
+  {
+    format!("{stem}men")
+  } else if let Some(stem) = w
+    .strip_suffix('y')
+    .filter(|s| !s.ends_with(vowel) && !s.is_empty())
+  {
+    format!("{stem}ies")
+  } else if ["s", "x", "z", "ch", "sh"].iter().any(|e| w.ends_with(e)) {
+    format!("{w}es")
+  } else {
+    format!("{w}s")
+  };
+  let mut out: Vec<&str> = words.clone();
+  out[head] = &many;
+  out.join(" ")
+}
+
+/// A verb phrase said of several: "are teachers", "vote".
+fn plural_vp(vp: &str) -> String {
+  match noun_of(vp) {
+    Some(n) => format!("are {}", plural(n)),
+    None => {
+      let vp = agree("they", vp);
+      vp.strip_suffix(" itself")
+        .map_or(vp.clone(), |v| format!("{v} themselves"))
+    },
+  }
+}
+
 fn type_word(ty: &Type) -> String {
   match ty.kind() {
     TypeKind::Var(n) => {
@@ -662,6 +733,9 @@ impl<'a> Cx<'a> {
   }
 
   fn sent(&mut self, t: &Term) -> Frag {
+    if let Some((op, k, p)) = self.l.dest_count(t) {
+      return self.count(op, k, p);
+    }
     match self.kind(t) {
       K::And(..) => self.group(t, true),
       K::Or(..) => self.group(t, false),
@@ -744,7 +818,7 @@ impl<'a> Cx<'a> {
     if let K::Modal(m, b) = self.kind(a) {
       return self.modal(m, b, true);
     }
-    if matches!(self.kind(a), K::Other) {
+    if matches!(self.kind(a), K::Other) && self.l.dest_count(a).is_none() {
       let at = self.atom(a);
       if let Some(neg) = at.neg {
         return atomf(neg);
@@ -895,6 +969,12 @@ impl<'a> Cx<'a> {
     if let Some(vp) = self.simple_vp(t, x) {
       return Some(vp);
     }
+    let (vps, word) = self.vp_items(t, x)?;
+    Some(join_vps(vps, word))
+  }
+
+  /// The verb phrases about `x` that `t` joins, and the word joining them.
+  fn vp_items(&self, t: &Term, x: &str) -> Option<(Vec<String>, &'static str)> {
     let (and, word) = match self.kind(t) {
       K::And(..) => (true, "and"),
       K::Or(..) => (false, "or"),
@@ -902,15 +982,11 @@ impl<'a> Cx<'a> {
     };
     let mut items = Vec::new();
     self.flatten(t, and, &mut items);
-    let mut vps = items
+    let vps = items
       .iter()
       .map(|i| self.simple_vp(i, x))
       .collect::<Option<Vec<String>>>()?;
-    let last = vps.pop()?;
-    Some(match vps.len() {
-      1 => format!("{} {word} {last}", vps[0]),
-      _ => format!("{}, {word} {last}", vps.join(", ")),
-    })
+    Some((vps, word))
   }
 
   /// A restriction on `x` that reads as `N`, `that VP`, or `N that VP`.
@@ -1006,6 +1082,62 @@ impl<'a> Cx<'a> {
       Guard { noun: None, vp: Some(vp) } => Some(vp.clone()),
       _ => None,
     }
+  }
+
+  /// `count x. (…) <= 2`: "at most 2 teachers vote".
+  fn count(&mut self, op: &str, k: u128, p: &Term) -> Frag {
+    let Some((x, v, body)) = self.open(p) else {
+      return self.fallback(p);
+    };
+    let one = k == 1;
+    let word = type_word(v.ty());
+    let (det, one) = match op {
+      "eq" | "le" if k == 0 => ("no".to_string(), true),
+      "eq" => (format!("exactly {k}"), one),
+      "le" => (format!("at most {k}"), one),
+      "lt" => (format!("fewer than {k}"), one),
+      "ge" => (format!("at least {k}"), one),
+      _ => (format!("more than {k}"), one),
+    };
+    let be = if one { "is" } else { "are" };
+    let num = |n: &str| if one { n.to_string() } else { plural(n) };
+    // "teachers", "people that vote" and what the rest says of them.
+    let split = match self.kind(&body) {
+      K::And(g, q) => match self.unary_vp(g, &x).as_deref().and_then(noun_of) {
+        Some(n) => Some((n.to_string(), q)),
+        None => None,
+      },
+      _ => None,
+    };
+    let (noun, rest) = match &split {
+      Some((n, q)) => (n.clone(), *q),
+      None => (word, &body),
+    };
+    let s = match self.qform(rest, &x) {
+      Qf::Pos(vp) if split.is_none() && noun_of(&vp).is_some() => {
+        format!("there {be} {det} {}", num(noun_of(&vp).expect("a noun")))
+      },
+      Qf::Pos(_) if self.unary_vp(rest, &x).is_some() => {
+        let vp = self.unary_vp(rest, &x).expect("a verb phrase");
+        format!("{det} {} {}", num(&noun), if one { vp } else { plural_vp(&vp) })
+      },
+      Qf::Neg(_, neg) => format!("there {be} {det} {} that {}", num(&noun), if one { neg } else { plural_vp(&neg) }),
+      _ => match self.vp_items(rest, &x) {
+        Some((vps, word)) => {
+          let vps: Vec<String> = vps
+            .into_iter()
+            .map(|v| if one { v } else { plural_vp(&v) })
+            .collect();
+          format!("there {be} {det} {} that {}", num(&noun), join_vps(vps, word))
+        },
+        None => {
+          let all = self.sent(&body).s;
+          format!("there {be} {det} {} {x} such that {all}", num(&type_word(v.ty())))
+        },
+      },
+    };
+    self.scope.pop();
+    Frag { s, lv: 2, open: true }
   }
 
   fn exists_text(&mut self, x: &str, word: &str, body: &Term) -> String {

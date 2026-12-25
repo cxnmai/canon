@@ -148,3 +148,58 @@ rfte Eye: ought (may paid dana)
         (formula
           (identifier)
           (identifier))))))
+
+================================================================================
+Shared words, counting, schemes and times
+================================================================================
+
+use words.cn
+use laws/tax.cn: citizen, voter
+prem One: count x. (votes x) <= 1
+prem Gap: b - a = 2
+time u: the start
+unl expert: biased w
+rule R [Strict]: rain => wet
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (use
+    (path))
+  (use
+    (path)
+    (identifier)
+    (identifier))
+  (premise
+    (label)
+    (formula
+      (binder
+        (identifier))
+      (parenthesized
+        (formula
+          (identifier)
+          (identifier)))
+      (number)))
+  (premise
+    (label)
+    (formula
+      (identifier)
+      (identifier)
+      (number)))
+  (declaration
+    (primitive_type)
+    (identifier)
+    (meaning))
+  (exception
+    (identifier)
+    (formula
+      (identifier)
+      (identifier)))
+  (rule
+    (label)
+    (readings
+      (reading
+        (label)))
+    (formula
+      (identifier)
+      (identifier))))

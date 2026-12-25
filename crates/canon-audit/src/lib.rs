@@ -467,6 +467,19 @@ impl Ground {
     xs.into_iter().fold(G::F, |acc, x| self.or(acc, x))
   }
 
+  /// Gates saying that at least `0`, `1`, …, `most` of `bits` are true.
+  fn at_least(&mut self, bits: &[G], most: usize) -> Vec<G> {
+    let mut out = vec![G::F; most + 1];
+    out[0] = G::T;
+    for &b in bits {
+      for j in (1..=most).rev() {
+        let more = self.and(out[j - 1], b);
+        out[j] = self.or(out[j], more);
+      }
+    }
+    out
+  }
+
   /// `n` fresh variables, exactly one of which is true.
   fn one_hot(&mut self, n: usize) -> Vec<G> {
     let v: Vec<G> = (0..n).map(|_| self.fresh()).collect();
@@ -780,6 +793,23 @@ impl Model<'_> {
               },
               _ => Err(Stop::Unsupported),
             },
+            (c, [p]) if Logic::counting(c).is_some() => {
+              let (op, k) = Logic::counting(c).expect("checked");
+              let k = usize::try_from(k).map_err(|_| Stop::Unsupported)?;
+              // `p` may be a word of its own or an abstraction.
+              let Sym::F(vs) = self.ground(g, p, env)? else {
+                return Err(Stop::Unsupported);
+              };
+              let bits = vs.into_iter().map(gate).collect::<Result<Vec<_>, _>>()?;
+              let at_least = g.at_least(&bits, k + 1);
+              Ok(Sym::B(match op {
+                "eq" => g.and(at_least[k], at_least[k + 1].not()),
+                "le" => at_least[k + 1].not(),
+                "lt" => at_least[k].not(),
+                "ge" => at_least[k],
+                _ => at_least[k + 1],
+              }))
+            },
             _ => Err(Stop::Unsupported),
           };
         }
@@ -872,7 +902,7 @@ impl Model<'_> {
     let fails = fails.map(|t| self.instantiate(t)).transpose()?;
     // The grounding does not know user definitions: give it expanded
     // copies. Certification uses the originals (`eval` unfolds definitions).
-    let expanded = |t: &Term| -> R<Term> { Ok(l.expand(t)?.concl().dest_eq().expect("equation").1.clone()) };
+    let expanded = |t: &Term| -> R<Term> { Ok(l.expand_but_counts(t)?.concl().dest_eq().expect("equation").1.clone()) };
     let native_holds: Vec<Term> = holds.iter().map(expanded).collect::<R<_>>()?;
     let native_fails = fails.as_ref().map(expanded).transpose()?;
     let mut vs = BTreeSet::new();
@@ -1121,7 +1151,11 @@ impl Model<'_> {
         (p.clone(), self.decode(s, &truth))
       })
       .collect();
-    Ok(Search::Found(self.certify(holds, fails, params, &env)?))
+    match self.certify(holds, fails, params, &env) {
+      Ok(c) => Ok(Search::Found(c)),
+      Err(AuditError::Logic(LogicError::Unsupported(why))) => Ok(Search::Unsupported(why)),
+      Err(e) => Err(e),
+    }
   }
 
   /// Instantiate every type variable of `t` with the domain type.

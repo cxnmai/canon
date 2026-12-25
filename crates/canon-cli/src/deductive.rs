@@ -7,7 +7,7 @@ use crate::load::{Expect, Kindof, Loaded, depends_on, headed, is_builtin};
 use crate::pivots;
 use crate::say::{and_list, model, say};
 use crate::style::{Paint, Style};
-use crate::{MAX_BRIDGES, MAX_DOMAIN};
+use crate::{MAX_BRIDGES, max_domain};
 use canon_audit::bridges::bridges;
 use canon_audit::readings::variants;
 use canon_audit::{Certificate, Outcome, Premise, Searched, consistency, countermodel, report};
@@ -64,11 +64,11 @@ fn one(f: &mut Loaded, selected: &[Premise], claim: &Term, expect: Expect, flags
     None => match l.prove(&stated, &opposite).map_err(e)? {
       Some(th) => Deduced::Opposite(
         th,
-        countermodel(l, &stated, claim, MAX_DOMAIN)
+        countermodel(l, &stated, claim, max_domain(l))
           .map_err(e)?
           .model(),
       ),
-      None => match countermodel(l, &stated, claim, MAX_DOMAIN).map_err(e)? {
+      None => match countermodel(l, &stated, claim, max_domain(l)).map_err(e)? {
         Outcome::Model(c) => Deduced::Refuted(c),
         Outcome::NoModel(s) => Deduced::Unknown(s),
       },
@@ -279,9 +279,9 @@ fn flips(l: &mut Logic, selected: &[Premise], claim: &Term, proved: bool) -> Res
       let mut alt = stated.clone();
       alt[i] = var.term.clone();
       let flipped = if proved {
-        l.prove(&alt, claim).map_err(e)?.is_none() && matches!(countermodel(l, &alt, claim, MAX_DOMAIN).map_err(e)?, Outcome::Model(_))
+        l.prove(&alt, claim).map_err(e)?.is_none() && matches!(countermodel(l, &alt, claim, max_domain(l)).map_err(e)?, Outcome::Model(_))
       } else {
-        l.prove(&alt, claim).map_err(e)?.is_some() && matches!(consistency(l, &alt, MAX_DOMAIN).map_err(e)?, Outcome::Model(_))
+        l.prove(&alt, claim).map_err(e)?.is_some() && matches!(consistency(l, &alt, max_domain(l)).map_err(e)?, Outcome::Model(_))
       };
       if flipped {
         out.push((i, var.kind, var.term));
@@ -313,7 +313,7 @@ fn opaque_modals(t: &Term) -> Result<Term, String> {
 fn missing_premises(l: &mut Logic, selected: &[Premise], claim: &Term) -> Result<Vec<canon_audit::bridges::Bridge>, String> {
   let stated: Vec<Term> = selected.iter().map(|p| p.statement.clone()).collect();
   if l.deontic().is_none() {
-    return bridges(l, &stated, claim, MAX_DOMAIN, MAX_BRIDGES).map_err(e);
+    return bridges(l, &stated, claim, max_domain(l), MAX_BRIDGES).map_err(e);
   }
   let written: Vec<Term> = selected
     .iter()
@@ -326,7 +326,7 @@ fn missing_premises(l: &mut Logic, selected: &[Premise], claim: &Term) -> Result
     .map(opaque_modals)
     .collect::<Result<_, _>>()?;
   let target = opaque_modals(&l.unlift(claim))?;
-  for b in bridges(l, &written, &target, MAX_DOMAIN, MAX_BRIDGES).map_err(e)? {
+  for b in bridges(l, &written, &target, max_domain(l), MAX_BRIDGES).map_err(e)? {
     let Ok(lifted) = b
       .assumptions
       .iter()
@@ -339,7 +339,7 @@ fn missing_premises(l: &mut Logic, selected: &[Premise], claim: &Term) -> Result
     all.extend(lifted.iter().cloned());
     if let Some(proof) = l.prove(&all, claim).map_err(e)?
       && lifted.iter().all(|a| proof.hyps().contains(a))
-      && let Outcome::Model(model) = consistency(l, &all, MAX_DOMAIN).map_err(e)?
+      && let Outcome::Model(model) = consistency(l, &all, max_domain(l)).map_err(e)?
     {
       out.push(canon_audit::bridges::Bridge {
         assumptions: lifted,
@@ -435,7 +435,7 @@ fn fix(f: &mut Loaded, selected: &[Premise], claim: &Term, result: &Deduced, st:
 
 fn proof(l: &mut Logic, selected: &[Premise], result: &Deduced) -> Result<Vec<String>, String> {
   Ok(match result {
-    Deduced::Proved(th) | Deduced::Opposite(th, _) => report(l, th, selected, MAX_DOMAIN)
+    Deduced::Proved(th) | Deduced::Opposite(th, _) => report(l, th, selected, max_domain(l))
       .map_err(e)?
       .to_string()
       .lines()
@@ -454,7 +454,7 @@ fn proof(l: &mut Logic, selected: &[Premise], result: &Deduced) -> Result<Vec<St
     },
     Deduced::Unknown(_) => {
       let stated: Vec<Term> = selected.iter().map(|p| p.statement.clone()).collect();
-      vec![match consistency(l, &stated, MAX_DOMAIN).map_err(e)? {
+      vec![match consistency(l, &stated, max_domain(l)).map_err(e)? {
         Outcome::Model(_) => "The premises have a certified model.".to_string(),
         Outcome::NoModel(s) if s.cannot_search.is_some() => {
           format!("Cannot look for a model of the premises: {}.", s.cannot_search.unwrap_or_default())

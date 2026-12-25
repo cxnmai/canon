@@ -1,7 +1,7 @@
 //! `canon lint`: problems visible without checking any goal. Each finding is
 //! certified where it claims something about models or proofs.
 
-use crate::MAX_DOMAIN;
+use crate::max_domain;
 use crate::deductive::reading_name;
 use crate::load::{Kindof, Loaded, SERIAL, binds, is_builtin, peel};
 use crate::say::{and_list, say};
@@ -258,7 +258,8 @@ fn scope_escapes(f: &mut Loaded, ps: &[Premise], core: &[String]) -> Result<Vec<
         continue;
       }
       let stated: Vec<Term> = alt.iter().map(|p| p.statement.clone()).collect();
-      if let Outcome::Model(_) = consistency(&mut f.l, &stated, MAX_DOMAIN).map_err(e)? {
+      let most = max_domain(&f.l);
+      if let Outcome::Model(_) = consistency(&mut f.l, &stated, most).map_err(e)? {
         out.push(format!(
           "  The conflict depends on how {} is read: {}, it no longer conflicts: {}",
           p.label,
@@ -797,7 +798,7 @@ fn dead_rules(f: &mut Loaded, out: &mut Vec<String>) -> Result<(), String> {
     if via_objection {
       continue;
     }
-    let Outcome::Model(_) = countermodel(l, &base, &target, MAX_DOMAIN).map_err(|e| format!("{e:?}"))? else {
+    let Outcome::Model(_) = countermodel(l, &base, &target, max_domain(l)).map_err(|e| format!("{e:?}"))? else {
       continue;
     };
     let line = f

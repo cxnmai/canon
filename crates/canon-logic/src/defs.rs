@@ -50,14 +50,22 @@ impl Logic {
 
   /// `⊢ t = t'` with every user definition unfolded and beta-reduced.
   pub fn expand(&self, t: &Term) -> R<Thm> {
-    Ok(match self.expand_conv(t)? {
+    Ok(match self.expand_conv(t, true)? {
+      Some(th) => th,
+      None => self.thy.refl(t)?,
+    })
+  }
+
+  /// `expand`, but counting statements stay as they are.
+  pub fn expand_but_counts(&self, t: &Term) -> R<Thm> {
+    Ok(match self.expand_conv(t, false)? {
       Some(th) => th,
       None => self.thy.refl(t)?,
     })
   }
 
   /// `None` when `t` is already expanded.
-  fn expand_conv(&self, t: &Term) -> R<Option<Thm>> {
+  fn expand_conv(&self, t: &Term, counts: bool) -> R<Option<Thm>> {
     if self.user_defs.is_empty() {
       return Ok(None);
     }
@@ -65,6 +73,7 @@ impl Logic {
     let rhs = |th: &Thm| th.concl().dest_eq().expect("equation").1.clone();
     match t.view() {
       View::Free(..) => Ok(None),
+      View::Const(n, _) if !counts && crate::count::decode(n).is_some() => Ok(None),
       View::Const(n, ty) => {
         let Some(def) = self.user_defs.get(&**n) else {
           return Ok(None);
@@ -76,13 +85,13 @@ impl Logic {
         }
         let theta: Vec<(&str, Type)> = theta.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
         let th = thy.inst_type(&theta, def)?; // ⊢ c = rhs
-        Ok(Some(match self.expand_conv(&rhs(&th))? {
+        Ok(Some(match self.expand_conv(&rhs(&th), counts)? {
           Some(more) => thy.trans(&th, &more)?,
           None => th,
         }))
       },
       View::Comb(f, x) => {
-        let (cf, cx) = (self.expand_conv(f)?, self.expand_conv(x)?);
+        let (cf, cx) = (self.expand_conv(f, counts)?, self.expand_conv(x, counts)?);
         let step = match (cf, cx) {
           (None, None) => None,
           (a, b) => Some(thy.mk_comb(&a.map_or_else(|| thy.refl(f), Ok)?, &b.map_or_else(|| thy.refl(x), Ok)?)?),
@@ -99,7 +108,7 @@ impl Logic {
           Some(s) => thy.trans(&s, &b)?,
           None => b,
         };
-        if let Some(more) = self.expand_conv(&rhs(&th))? {
+        if let Some(more) = self.expand_conv(&rhs(&th), counts)? {
           th = thy.trans(&th, &more)?;
         }
         Ok(Some(th))
@@ -108,7 +117,7 @@ impl Logic {
         let v = self.fresh(name, ty, &[t])?;
         let View::Free(vname, _) = v.view() else { unreachable!() };
         let (v, body) = t.dest_abs(vname).expect("abstraction")?;
-        Ok(match self.expand_conv(&body)? {
+        Ok(match self.expand_conv(&body, counts)? {
           Some(th) => Some(thy.abs(&v, &th)?),
           None => None,
         })

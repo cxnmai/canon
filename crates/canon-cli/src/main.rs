@@ -50,8 +50,13 @@ use style::{Paint, Style};
 /// Missing-premise suggestions shown for a claim that does not follow.
 const MAX_BRIDGES: usize = 3;
 
-/// Largest model searched, in elements per sort.
+/// Largest model searched, in elements per sort, unless the file counts further.
 const MAX_DOMAIN: usize = 3;
+
+/// The largest model to search for a file: enough things for what it counts.
+fn max_domain(l: &canon_logic::Logic) -> usize {
+  MAX_DOMAIN.max(l.counted_things())
+}
 
 /// A command run on one file.
 #[derive(Clone, Copy)]

@@ -81,6 +81,10 @@
       "members": [
         {
           "type": "SYMBOL",
+          "name": "use"
+        },
+        {
+          "type": "SYMBOL",
           "name": "declaration"
         },
         {
@@ -112,6 +116,84 @@
           "name": "preference"
         }
       ]
+    },
+    "use": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "use"
+        },
+        {
+          "type": "FIELD",
+          "name": "file",
+          "content": {
+            "type": "SYMBOL",
+            "name": "path"
+          }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": ":"
+                },
+                {
+                  "type": "SEQ",
+                  "members": [
+                    {
+                      "type": "FIELD",
+                      "name": "word",
+                      "content": {
+                        "type": "SYMBOL",
+                        "name": "identifier"
+                      }
+                    },
+                    {
+                      "type": "REPEAT",
+                      "content": {
+                        "type": "SEQ",
+                        "members": [
+                          {
+                            "type": "STRING",
+                            "value": ","
+                          },
+                          {
+                            "type": "FIELD",
+                            "name": "word",
+                            "content": {
+                              "type": "SYMBOL",
+                              "name": "identifier"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
+    "path": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 1,
+        "content": {
+          "type": "PATTERN",
+          "value": "[^\\s:\"]+\\.cn"
+        }
+      }
     },
     "declaration": {
       "type": "SEQ",
@@ -403,6 +485,18 @@
           }
         },
         {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "readings"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
           "type": "STRING",
           "value": ":"
         },
@@ -480,8 +574,17 @@
           "type": "FIELD",
           "name": "rule",
           "content": {
-            "type": "SYMBOL",
-            "name": "label"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "label"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "identifier"
+              }
+            ]
           }
         },
         {
@@ -707,6 +810,10 @@
         },
         {
           "type": "STRING",
+          "value": "-"
+        },
+        {
+          "type": "STRING",
           "value": "*"
         }
       ]
@@ -730,6 +837,10 @@
                 {
                   "type": "STRING",
                   "value": "some"
+                },
+                {
+                  "type": "STRING",
+                  "value": "count"
                 },
                 {
                   "type": "STRING",
@@ -876,6 +987,10 @@
         {
           "type": "STRING",
           "value": "num"
+        },
+        {
+          "type": "STRING",
+          "value": "time"
         }
       ]
     },

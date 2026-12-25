@@ -4,7 +4,7 @@
 //! of them alone, keeping the others, leaves a certified countermodel.
 //! Equivocation is that presumption failing on a pivot.
 
-use crate::MAX_DOMAIN;
+use crate::max_domain;
 use crate::load::Word;
 use canon_audit::{Outcome, countermodel};
 use canon_kernel::Term;
@@ -68,7 +68,7 @@ pub fn pivots(l: &mut Logic, words: &[Word], sites: &[(String, Term)], claim: &T
       if l.prove(&premises, &goal).map_err(err)?.is_some() {
         continue;
       }
-      if let Outcome::Model(_) = countermodel(l, &premises, &goal, MAX_DOMAIN).map_err(|e| format!("{e:?}"))? {
+      if let Outcome::Model(_) = countermodel(l, &premises, &goal, max_domain(l)).map_err(|e| format!("{e:?}"))? {
         needed.push(i);
       }
     }

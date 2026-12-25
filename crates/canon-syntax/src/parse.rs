@@ -647,7 +647,12 @@ impl<'a> Parser<'a> {
       .and_then(|c| self.nota.binder_of_const(c))
       .is_some_and(|s| self.nota.wrapped.iter().any(|w| w == s));
     let body = if wrapped && !self.is_sym("(") {
-      self.err("write the body in parentheses: chance x. (…)")
+      self.err(format!(
+        "write the body in parentheses: {} x. (…)",
+        binder
+          .and_then(|c| self.nota.binder_of_const(c))
+          .unwrap_or_default()
+      ))
     } else if wrapped {
       self.atom()
     } else {
@@ -691,7 +696,8 @@ impl<'a> Parser<'a> {
         if self.nota.wrapped.contains(&s) {
           let next = self.toks.get(self.pos + 1).map(|t| &t.0);
           let after = self.toks.get(self.pos + 2).map(|t| &t.0);
-          if matches!(next, Some(Tok::Sym(p)) if p == "(")
+          if c != s
+            && matches!(next, Some(Tok::Sym(p)) if p == "(")
             && let Some(ty) = self.thy.const_type(&s)
           {
             let f = self.kernel(Term::constant(&s, ty.clone()))?;
@@ -701,7 +707,9 @@ impl<'a> Parser<'a> {
           }
           if !matches!(after, Some(Tok::Sym(p)) if p == "." || p == ":") && !matches!(after, Some(Tok::Ident(_))) {
             self.pos += 1;
-            return self.err(format!("write {s} with parentheses: {s} (…), or {s} x. (…)"));
+            // `chance (a)` applies a constant of its own; `count` only binds.
+            let bare = if c == s { String::new() } else { format!("{s} (…), or ") };
+            return self.err(format!("write {s} with parentheses: {bare}{s} x. (…)"));
           }
         }
         let c = c.to_owned();

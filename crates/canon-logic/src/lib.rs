@@ -19,6 +19,7 @@ mod arith;
 mod auto;
 mod chance;
 mod classical;
+mod count;
 mod defs;
 mod deontic;
 pub mod english;
@@ -31,6 +32,7 @@ mod tableau;
 use canon_kernel::{KernelError, Term, Theory, Thm, Type, TypeKind, View};
 use canon_syntax::{Assoc, Notation, ParseError, parse_term, parse_term_with, print_term, print_term_plain};
 pub use chance::{Chances, RANDOM};
+pub use count::{MAX_COUNT, Side};
 pub use deontic::Deontic;
 pub use finite::EnumType;
 pub use num::Nums;
@@ -181,7 +183,7 @@ impl Logic {
   /// `t` for people: no type annotations (so it may not parse back), and
   /// situations hidden as the file wrote them (`ought X`).
   pub fn print_plain(&self, t: &Term) -> String {
-    print_term_plain(&self.unlift(t), &self.thy, &self.nota)
+    print_term_plain(&self.uncount(&self.unlift(t)), &self.thy, &self.nota)
   }
 
   /// The definitional theorem `⊢ c = rhs` of a bool-theory constant.

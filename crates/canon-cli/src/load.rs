@@ -6,7 +6,7 @@ use canon_argue::{Exception, Item, Kind, Status, Theory};
 use canon_audit::Premise;
 use canon_kernel::{Term, Type, View};
 use canon_logic::english::Glosses;
-use canon_logic::{Deontic, Logic};
+use canon_logic::{Deontic, Logic, Side};
 use canon_syntax::{Percent, parse_type};
 use std::collections::BTreeSet;
 
@@ -693,6 +693,11 @@ fn mentions_chances(text: &str) -> bool {
   text.contains('%') || tokens(text).any(|w| w == "chance" || w == "given")
 }
 
+/// Whether a formula counts: `count x. (…)`.
+fn mentions_counts(text: &str) -> bool {
+  tokens(text).any(|w| w == "count")
+}
+
 /// Whether `label` names a group rate applied to one thing (`Most:ann`).
 pub fn applied(label: &str) -> bool {
   label.contains(':')
@@ -1151,6 +1156,12 @@ pub fn load(src: &str) -> Result<Loaded, String> {
   if chancy {
     l.add_chances().map_err(|e| format!("chances: {e:?}"))?;
   }
+  let counting = stmts
+    .iter()
+    .any(|(n, s)| !matches!(s, Stmt::Word { .. }) && mentions_counts(formula_text(s, *n)));
+  if counting {
+    l.add_counts().map_err(|e| format!("count: {e:?}"))?;
+  }
   for (n, stmt) in stmts {
     let text = formula_text(&stmt, n);
     if l.nums().is_none() && mentions_numbers(text) {
@@ -1172,7 +1183,7 @@ pub fn load(src: &str) -> Result<Loaded, String> {
         .iter()
         .any(|e| matches!(&e.kind, Kindof::Goal(g) if g.label == label))
     };
-    let bool_body = |l: &Logic, frees: &[(String, Type)], body: &str, what: &str| {
+    let bool_body = |l: &mut Logic, frees: &[(String, Type)], body: &str, what: &str, side: Side| {
       let (formula, source) = split_source(body, n)?;
       let t = l
         .parse_with(formula, frees)
@@ -1200,6 +1211,9 @@ pub fn load(src: &str) -> Result<Loaded, String> {
           "line {n}: {what} quantifies over numbers (`every`/`some` over a `num`), which is not supported yet"
         ));
       }
+      let t = l
+        .count(&t, side)
+        .map_err(|e| format!("line {n}: {}", formula_error(e)))?;
       Ok::<_, String>((t, source.map(str::to_string)))
     };
     let (kind, source) = match stmt {
@@ -1234,6 +1248,9 @@ pub fn load(src: &str) -> Result<Loaded, String> {
           .parse_with(&body, &frees)
           .map_err(|e| format!("line {n}: {}", formula_error(e)))
           .and_then(|t| unfold(&t, &abbreviations).map_err(|x| format!("line {n}: {x}")))?;
+        let rhs = l
+          .count(&rhs, Side::Both)
+          .map_err(|e| format!("line {n}: {}", formula_error(e)))?;
         if has_modal(&rhs) {
           return Err(format!(
             "line {n}: definition `{name}` uses ought, may or always, which definitions cannot do yet; state it as a premise"
@@ -1290,7 +1307,7 @@ pub fn load(src: &str) -> Result<Loaded, String> {
             "line {n}: `{CASES}` names the built-in premise that chances are shares of some cases; choose another label"
           ));
         }
-        let (statement, source) = bool_body(&l, &frees, &body, &format!("premise `{label}`"))?;
+        let (statement, source) = bool_body(&mut l, &frees, &body, &format!("premise `{label}`"), Side::Assumed)?;
         (
           Kindof::Premise {
             label,
@@ -1305,7 +1322,7 @@ pub fn load(src: &str) -> Result<Loaded, String> {
         if labels(&entries).contains(&label) || goal_named(&entries, &label) {
           return Err(format!("line {n}: `{label}` is already declared"));
         }
-        let (statement, source) = bool_body(&l, &frees, &body, &format!("`{label}`"))?;
+        let (statement, source) = bool_body(&mut l, &frees, &body, &format!("`{label}`"), Side::Assumed)?;
         weighs = true;
         (Kindof::Defeasible(Item { label, kind, statement }), source)
       },
@@ -1330,7 +1347,7 @@ pub fn load(src: &str) -> Result<Loaded, String> {
           }
         }
         let with: Vec<(String, Type)> = frees.iter().cloned().chain(bound.iter().cloned()).collect();
-        let (statement, source) = bool_body(&l, &with, &body, "the exception").map_err(|msg| {
+        let (statement, source) = bool_body(&mut l, &with, &body, "the exception", Side::Assumed).map_err(|msg| {
           match msg
             .split_once("unknown name ")
             .and_then(|(_, r)| r.split_once(';'))
@@ -1413,7 +1430,7 @@ pub fn load(src: &str) -> Result<Loaded, String> {
             return Err(format!("line {n}: no premise belongs to reading `{r}`"));
           }
         }
-        let (claim, source) = bool_body(&l, &frees, &body, &format!("`{label}`"))?;
+        let (claim, source) = bool_body(&mut l, &frees, &body, &format!("`{label}`"), Side::Denied)?;
         let expect = match (question, refute) {
           (true, _) => Expect::Nothing,
           (false, true) => Expect::Fails,
