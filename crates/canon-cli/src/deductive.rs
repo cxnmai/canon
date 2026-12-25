@@ -449,7 +449,18 @@ fn one(
     }
   }
   if flags.proof {
-    row.proof = proof(&mut f.l, selected, &result)?;
+    if let Some(step) = &whole
+      && missing.is_empty()
+    {
+      row
+        .proof
+        .push("After discharging the earlier claims, using their supporting premises:".into());
+      row
+        .proof
+        .extend(proof_report(&mut f.l, &step.premises, &step.proof)?);
+    } else {
+      row.proof = proof(&mut f.l, selected, &result)?;
+    }
   }
   row
     .always
@@ -732,14 +743,20 @@ fn fix(f: &mut Loaded, selected: &[Premise], claim: &Term, result: &Deduced, st:
   Ok(out)
 }
 
-fn proof(l: &mut Logic, selected: &[Premise], result: &Deduced) -> Result<Vec<String>, String> {
-  Ok(match result {
-    Deduced::Proved(th) | Deduced::Opposite(th, _) => report(l, th, selected, max_domain(l))
+fn proof_report(l: &mut Logic, selected: &[Premise], th: &Thm) -> Result<Vec<String>, String> {
+  Ok(
+    report(l, th, selected, max_domain(l))
       .map_err(e)?
       .to_string()
       .lines()
       .map(str::to_string)
       .collect(),
+  )
+}
+
+fn proof(l: &mut Logic, selected: &[Premise], result: &Deduced) -> Result<Vec<String>, String> {
+  Ok(match result {
+    Deduced::Proved(th) | Deduced::Opposite(th, _) => proof_report(l, selected, th)?,
     Deduced::Refuted(c) => {
       let mut out = vec![format!(
         "Kernel-certified countermodel{}: every premise holds, the claim fails:",

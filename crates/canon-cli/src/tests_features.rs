@@ -467,6 +467,21 @@ fn combining_individually_consistent_proofs_can_reveal_a_conflict() {
    clm Award from Damages, Costs: q and r\n";
   let (_, out) = run(src, false);
   assert!(out.contains("premises A and B contradict each other"), "{out}");
+  let mut details = String::new();
+  check(
+    &mut load(src).unwrap(),
+    Flags {
+      proof: true,
+      ..Flags::default()
+    },
+    &mut details,
+  )
+  .unwrap();
+  let award = details.split("Award ").last().unwrap();
+  assert!(
+    award.contains("Rests on: A, B.") && !award.contains("Declared premises consistent:"),
+    "{award}"
+  );
 }
 
 #[test]
