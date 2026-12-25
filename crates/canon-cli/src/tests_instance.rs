@@ -181,3 +181,14 @@ fn instances_are_split_under_each_reading() {
     "{out}"
   );
 }
+
+#[test]
+fn an_inner_binder_is_independent_of_an_instance_with_the_same_name() {
+  let src = "'person ann: Ann\n'person bo: Bo\n'person -> bool needy: needs help\n'person -> bool consent: consents\n\
+    'person -> bool aid: receives aid\n'person -> bool exempt: is exempt\nprem A: needy ann and consent ann\nprem B: not consent bo\n\
+    rule Help: every x. needy x and (every x. consent x) => aid x\nunl Help: exempt x\nqstn Aid: aid ann\n";
+  let renamed = src.replace("every x. consent x", "every y. consent y");
+  let out = run(src, Flags::default());
+  assert!(verdict(&out, "Aid").contains("unsupported"), "{out}");
+  assert_eq!(out, run(&renamed, Flags::default()));
+}

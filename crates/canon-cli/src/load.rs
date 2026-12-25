@@ -1017,7 +1017,7 @@ fn replace(t: &Term, subs: &[(&str, &Term)]) -> Result<Term, String> {
     View::Comb(f, x) => {
       let (f2, x2) = (replace(f, subs)?, replace(x, subs)?);
       if matches!(f2.view(), View::Abs(..)) && !matches!(f.view(), View::Abs(..)) {
-        let (v, body) = open(&f2, &[&x2])?;
+        let (v, body) = open(&f2, &[&x2], &[])?;
         let View::Free(name, _) = v.view() else {
           unreachable!("opened with a free variable")
         };
@@ -1027,7 +1027,10 @@ fn replace(t: &Term, subs: &[(&str, &Term)]) -> Result<Term, String> {
     },
     View::Abs(..) => {
       let with: Vec<&Term> = subs.iter().map(|(_, w)| *w).collect();
-      let (v, body) = open(t, &with)?;
+      // Opening the binder must also avoid the *keys* of the
+      // substitution. Otherwise an inner x is replaced along with the
+      // outer x when a definition or rule is applied.
+      let (v, body) = open(t, &with, subs)?;
       Term::abs(&v, &replace(&body, subs)?).map_err(e)
     },
   }
@@ -1035,7 +1038,7 @@ fn replace(t: &Term, subs: &[(&str, &Term)]) -> Result<Term, String> {
 
 /// The body of the abstraction `t`, opened with a variable named like its own
 /// that nothing in `t` or `also` uses.
-fn open(t: &Term, also: &[&Term]) -> Result<(Term, Term), String> {
+fn open(t: &Term, also: &[&Term], subs: &[(&str, &Term)]) -> Result<(Term, Term), String> {
   let View::Abs(hint, _) = t.view() else { unreachable!("an abstraction") };
   let mut used = BTreeSet::new();
   t.free_vars(&mut used);
@@ -1043,7 +1046,7 @@ fn open(t: &Term, also: &[&Term]) -> Result<(Term, Term), String> {
     a.free_vars(&mut used);
   }
   let mut name = hint.to_string();
-  while used.iter().any(|(n, _)| **n == *name) {
+  while used.iter().any(|(n, _)| **n == *name) || subs.iter().any(|(key, _)| *key == name) {
     name.push('\'');
   }
   t.dest_abs(&name)
@@ -1061,7 +1064,7 @@ pub(crate) fn peel(t: &Term) -> Result<(Vec<(String, Term)>, Term), String> {
     && let View::Abs(hint, _) = lam.view()
   {
     let hint = hint.to_string();
-    let (v, inner) = open(lam, &[])?;
+    let (v, inner) = open(lam, &[], &[])?;
     chain.push((hint, v));
     body = inner;
   }

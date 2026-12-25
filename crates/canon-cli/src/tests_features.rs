@@ -477,3 +477,11 @@ fn a_count_proves_itself_without_a_named_individual() {
   );
   assert!(ok, "{out}");
 }
+
+#[test]
+fn applying_a_definition_preserves_shadowed_binders() {
+  let src = "'person ann: Ann\n'person bo: Bo\n'person -> bool consent: consents\n\
+    def all := \\x : 'person. consent x and (every x. consent x)\nprem Ann: consent ann\nprem Bo: not consent bo\nrfte All: all ann\n";
+  let (ok, out) = run(src, true);
+  assert!(ok && out.contains("refuted"), "{out}");
+}
