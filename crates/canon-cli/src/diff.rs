@@ -56,6 +56,14 @@ fn key(s: &Stmt, seen: &mut BTreeMap<String, usize>) -> String {
   }
 }
 
+/// `s` with every run of spaces (or a line break, written `\\n` here) as one.
+fn words(s: &str) -> String {
+  s.replace("\\n", " ")
+    .split_whitespace()
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 fn lines(src: &str) -> Result<Vec<Line>, String> {
   let stmts = statements(src)?;
   let raw: Vec<&str> = src.lines().collect();
@@ -75,7 +83,7 @@ fn lines(src: &str) -> Result<Vec<Line>, String> {
         }
         Line {
           key: key(s, &mut seen),
-          said: format!("{s:?}"),
+          said: words(&format!("{s:?}")),
           text: own.join("\n"),
           goal: matches!(s, Stmt::Goal { .. }),
         }
