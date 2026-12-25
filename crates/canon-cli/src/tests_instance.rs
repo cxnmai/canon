@@ -192,3 +192,34 @@ fn an_inner_binder_is_independent_of_an_instance_with_the_same_name() {
   assert!(verdict(&out, "Aid").contains("unsupported"), "{out}");
   assert_eq!(out, run(&renamed, Flags::default()));
 }
+
+fn check_error(src: &str) -> String {
+  let mut f = load(src).unwrap();
+  check(&mut f, Flags::default(), &mut String::new())
+    .unwrap_err()
+    .to_string()
+}
+
+#[test]
+fn an_exception_needs_the_same_variable_type_under_each_reading() {
+  let src = "'person ann: Ann\n'group -> bool society: is a society\n'person -> bool sick: is sick\nbenefit: assistance is possible\n\
+    rule Grant [Direct]: every x. sick x => benefit\nrule Grant [Group]: every x. society x => benefit\nunl Grant: sick x\nqstn Can: benefit\n";
+  for names in ["", "'group g: the club\n"] {
+    let error = check_error(&format!("{names}{src}"));
+    assert!(error.contains("same type in every reading"), "{error}");
+  }
+}
+
+#[test]
+fn explicit_exceptions_cannot_expand_without_bound() {
+  let names: String = (0..11)
+    .map(|i| format!("'thing t{i}: thing {i}\n"))
+    .collect();
+  let src = format!(
+    "{names}'thing -> bool ready: is ready\nok: everything is fine\n\
+    rule Team: every a. every b. every c. ready a and ready b and ready c => ok\n\
+    unl Team: a = b or b = c\nqstn Test: ok\n"
+  );
+  let error = check_error(&src);
+  assert!(error.contains("more than 1024 instances"), "{error}");
+}

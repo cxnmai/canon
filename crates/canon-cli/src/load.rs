@@ -131,6 +131,10 @@ pub struct Declared<'a> {
 /// calls for instances.
 const MAX_INSTANCES: usize = 64;
 
+// Explicit exceptions cannot fall back to a single rule. Bound their
+// expansion too, since preference ranking needs a square matrix.
+const MAX_EXPLICIT_INSTANCES: usize = 1024;
+
 /// The most combinations of readings one goal is checked under.
 pub const MAX_COMBINATIONS: usize = 16;
 
@@ -521,26 +525,54 @@ impl Loaded {
       {
         return Err(format!("rule {}: an exception names a variable the rule does not open with", it.label));
       }
-      let mut tuples: Vec<Vec<&Word>> = vec![Vec::new()];
+      // Check each reading before substituting, even if there are no
+      // named things of the type used by this reading.
+      for x in th.exceptions.iter().filter(|x| x.rule == it.label) {
+        if let Some((_, vars)) = per.iter().find(|(l, _)| *l == x.label) {
+          let mut free = BTreeSet::new();
+          x.statement.free_vars(&mut free);
+          for (h, v) in &used {
+            if vars.contains(h) && free.iter().any(|(n, ty)| **n == **h && *ty != *v.ty()) {
+              return Err(format!(
+                "rule {}: the exception needs `{h}` to have the same type in every reading",
+                it.label
+              ));
+            }
+          }
+        }
+      }
+      // Count before allocating the Cartesian product. A later empty
+      // dimension makes the whole product empty.
+      let candidates = || {
+        self
+          .words
+          .iter()
+          .chain(spoken.iter().flat_map(|(_, things, _)| things))
+      };
+      let mut size = 1usize;
       for (_, v) in &used {
-        let View::Free(_, ty) = v.view() else {
-          unreachable!("opened with a free variable")
-        };
+        size = size.saturating_mul(candidates().filter(|w| w.ty == *v.ty()).count());
+      }
+      if named.is_empty() && (size == 0 || size > MAX_INSTANCES) {
+        out.items.push(it.clone());
+        continue;
+      }
+      if size > MAX_EXPLICIT_INSTANCES {
+        return Err(format!(
+          "rule {}: the exception would require more than {MAX_EXPLICIT_INSTANCES} instances",
+          it.label
+        ));
+      }
+      let mut tuples: Vec<Vec<&Word>> = if size == 0 { Vec::new() } else { vec![Vec::new()] };
+      for (_, v) in &used {
         tuples = tuples
           .into_iter()
           .flat_map(|t| {
-            self
-              .words
-              .iter()
-              .chain(spoken.iter().flat_map(|(_, things, _)| things))
-              .filter(|w| w.ty == *ty)
+            candidates()
+              .filter(|w| w.ty == *v.ty())
               .map(move |w| t.iter().copied().chain([w]).collect())
           })
           .collect();
-      }
-      if named.is_empty() && (tuples.is_empty() || tuples.len() > MAX_INSTANCES) {
-        out.items.push(it.clone());
-        continue;
       }
       let phrase = |t: &[&Word], by_name: bool| -> String {
         let said = |w: &Word| match self.glosses.0.get(&w.name) {

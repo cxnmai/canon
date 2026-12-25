@@ -336,6 +336,8 @@ bird p and not penguin p`). The same goes for a rule that other statements
 contradict for some thing. Such a rule is weighed for at most 64 things (or
 pairs of things); with more, it is weighed as a whole, and one
 counterexample defeats it for all.
+An exception that names a variable needs separate instances. If more
+than 1024 would be needed for one rule, Canon reports an error.
 
 ### Confidence and weighed goals
 
