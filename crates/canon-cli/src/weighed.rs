@@ -131,7 +131,7 @@ fn one(f: &mut Loaded, i: usize, choice: &Choice, flags: Flags) -> Result<Row, S
   if flags.why || flags.fix {
     let d = decisiveness(f, &theory, &claim, &a).map_err(at)?;
     if flags.why {
-      row.why = why(f, &theory, &a, &d, opposite.as_ref().filter(|_| refuted), flags.style);
+      row.why = why(f, &theory, &a, &d, opposite.as_ref().filter(|_| refuted), flags.style, (i, choice));
       let decided = if refuted { opposite.as_ref().unwrap_or(&a) } else { &a };
       for label in theory.items.iter().map(|it| rule_of(&it.label)) {
         let used = decided.for_claim.iter().any(|&i| {
@@ -143,7 +143,7 @@ fn one(f: &mut Loaded, i: usize, choice: &Choice, flags: Flags) -> Result<Row, S
         }
       }
       let uses: Vec<&str> = row.uses.iter().map(String::as_str).collect();
-      row.unsourced = f.unsourced(&uses);
+      row.unsourced = f.unsourced(&uses, i, choice);
       // Items no argument (for or against) and no answer used: they
       // play no part, or were translated so that they cannot connect.
       let both: Vec<&Assessment> = std::iter::once(&a)
@@ -283,39 +283,35 @@ fn decisiveness(f: &Loaded, theory: &Theory, claim: &Term, a: &Assessment) -> Re
         .map(String::as_str)
         .collect();
       let by: Vec<String> = a
-                .attacks
-                .iter()
-                // An OUT line is taken out by IN attackers; an UNDEC line is
-                // contested by UNDEC ones.
-                .filter(|(x, y)| {
-                    *y == i
-                        && a.arguments[*x].status
-                            == if arg.status == Status::Out {
-                                Status::In
-                            } else {
-                                Status::Undec
-                            }
-                })
-                .map(|(x, _)| {
-                    let att = &a.arguments[*x];
-                    let mut who: Vec<String> = att
-                        .uses
-                        .iter()
-                        .filter(|u| kind(u) == Some(Kind::Objection))
-                        .cloned()
-                        .collect();
-                    if who.is_empty() {
-                        who = att.exceptions.iter().map(|x| describe(f, theory, x)).collect();
-                    }
-                    // A clash between rules: name what the attacker rests on.
-                    if who.is_empty() {
-                        who = att.uses.clone();
-                    }
-                    who.join(" + ")
-                })
-                .collect::<std::collections::BTreeSet<String>>()
-                .into_iter()
-                .collect();
+        .attacks
+        .iter()
+        // An OUT line is taken out by IN attackers; an UNDEC line is
+        // contested by UNDEC ones.
+        .filter(|(x, y)| *y == i && a.arguments[*x].status == if arg.status == Status::Out { Status::In } else { Status::Undec })
+        .map(|(x, _)| {
+          let att = &a.arguments[*x];
+          let mut who: Vec<String> = att
+            .uses
+            .iter()
+            .filter(|u| kind(u) == Some(Kind::Objection))
+            .cloned()
+            .collect();
+          if who.is_empty() {
+            who = att
+              .exceptions
+              .iter()
+              .map(|x| describe(f, theory, x))
+              .collect();
+          }
+          // A clash between rules: name what the attacker rests on.
+          if who.is_empty() {
+            who = att.uses.clone();
+          }
+          who.join(" + ")
+        })
+        .collect::<std::collections::BTreeSet<String>>()
+        .into_iter()
+        .collect();
       let via = if rules.is_empty() {
         "premises only".to_string()
       } else {
@@ -370,7 +366,15 @@ fn decisiveness(f: &Loaded, theory: &Theory, claim: &Term, a: &Assessment) -> Re
 }
 
 /// `opposite`: the assessment of the claim's opposite, when it is accepted.
-fn why(f: &Loaded, th: &Theory, a: &Assessment, d: &Decisiveness, opposite: Option<&Assessment>, st: Style) -> Vec<String> {
+fn why(
+  f: &Loaded,
+  th: &Theory,
+  a: &Assessment,
+  d: &Decisiveness,
+  opposite: Option<&Assessment>,
+  st: Style,
+  (upto, choice): (usize, &Choice),
+) -> Vec<String> {
   let support = support_args(a);
   let alive = support
     .iter()
@@ -439,7 +443,7 @@ fn why(f: &Loaded, th: &Theory, a: &Assessment, d: &Decisiveness, opposite: Opti
       .filter(|&&i| a.arguments[i].status == Status::In)
       .flat_map(|&i| a.arguments[i].uses.iter().map(|u| rule_of(u)))
       .collect();
-    let supplied = f.unsourced(&used);
+    let supplied = f.unsourced(&used, upto, choice);
     if !supplied.is_empty() {
       out.push(format!("Not in the source: {}.", and_list(&supplied)));
     }

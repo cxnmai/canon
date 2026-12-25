@@ -6,7 +6,7 @@ use crate::shared::{Placed, expand};
 use crate::syntax::{Stmt, split_source};
 use canon_argue::{Exception, Item, Kind, Status, Theory};
 use canon_audit::Premise;
-use canon_kernel::{Term, Thm, Type, View};
+use canon_kernel::{Term, Type, View};
 use canon_logic::english::Glosses;
 use canon_logic::{Deontic, Logic, Side};
 use canon_syntax::{Percent, parse_type};
@@ -116,7 +116,7 @@ pub struct Loaded {
   pub narrowings: Vec<Narrowing>,
   /// Claims already settled on behalf of goals that use them, by entry and
   /// readings (`deductive::settled`).
-  pub settled: RefCell<BTreeMap<(usize, Choice), Option<Thm>>>,
+  pub settled: RefCell<BTreeMap<(usize, Choice), Option<crate::deductive::Settled>>>,
 }
 
 /// A premise and the reading it belongs to (`None`: every reading).
@@ -270,29 +270,25 @@ impl Loaded {
   }
 
   /// Which of the lines `used` (by label) the quoted source does not state.
-  pub fn unsourced(&self, used: &[&str]) -> Vec<String> {
+  pub fn unsourced(&self, used: &[&str], upto: usize, choice: &Choice) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for e in self.entries.iter().filter(|e| self.supplied(e)) {
-      let label = match &e.kind {
-        Kindof::Premise { label, .. } => label,
-        Kindof::Defeasible(i, _) => &i.label,
+    for e in self.entries[..upto].iter().filter(|e| self.supplied(e)) {
+      let (label, reading) = match &e.kind {
+        Kindof::Premise { label, reading, .. } => (label, reading),
+        Kindof::Defeasible(i, r) => (&i.label, r),
         _ => continue,
       };
+      if reading
+        .as_ref()
+        .is_some_and(|r| choice.iter().any(|(l, picked)| l == label && picked != r))
+      {
+        continue;
+      }
       if used.contains(&label.as_str()) && !out.contains(label) {
         out.push(label.clone());
       }
     }
     out
-  }
-
-  /// The premises that state `hyps`.
-  pub fn behind(&self, hyps: &[Term]) -> Vec<Premise> {
-    self
-      .premises(self.entries.len())
-      .iter()
-      .filter(|p| hyps.contains(p.statement))
-      .map(Declared::premise)
-      .collect()
   }
 
   /// Premises declared before entry `upto`.
@@ -385,15 +381,20 @@ impl Loaded {
   /// The labels a goal with this `from` list rests on, those behind the
   /// claims it names included; `None`: everything above it.
   fn reach(&self, upto: usize, from: Option<&[String]>) -> Option<BTreeSet<String>> {
+    // A claim can be shared by many steps. Follow its dependencies once,
+    // rather than once per path through the proof.
     let mut out = BTreeSet::new();
-    for name in from? {
-      out.insert(base(name).to_string());
-      if let Ok(Some(j)) = self.lemma(upto, name)
-        && let Kindof::Goal(g) = &self.entries[j].kind
-      {
-        match self.reach(j, g.from.as_deref()) {
-          Some(more) => out.extend(more),
-          None => out.extend(self.premises(j).iter().map(|p| base(p.label).to_string())),
+    let mut pending = vec![(upto, from?)];
+    while let Some((limit, names)) = pending.pop() {
+      for name in names {
+        if out.insert(base(name).to_string())
+          && let Ok(Some(j)) = self.lemma(limit, name)
+          && let Kindof::Goal(g) = &self.entries[j].kind
+        {
+          match g.from.as_deref() {
+            Some(next) => pending.push((j, next)),
+            None => out.extend(self.premises(j).iter().map(|p| base(p.label).to_string())),
+          }
         }
       }
     }

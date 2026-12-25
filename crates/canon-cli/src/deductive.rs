@@ -15,10 +15,18 @@ use canon_audit::{Certificate, Outcome, Premise, Searched, consistency, counterm
 use canon_kernel::{Term, Thm};
 use canon_logic::Logic;
 
+/// Kernel hypotheses identify formulas, not which premise supplied them.
+/// Retain the labels from the actual selections, including reading tags.
+#[derive(Clone)]
+pub struct Settled {
+  proof: Thm,
+  premises: Vec<Premise>,
+}
+
 /// The claim at entry `j`, proved from the premises alone, the claims it
 /// uses included, when premises are read as `choice` says; `None` when some
 /// step on the way is not proved.
-pub fn settled(f: &Loaded, j: usize, choice: &Choice) -> Result<Option<Thm>, String> {
+pub fn settled(f: &Loaded, j: usize, choice: &Choice) -> Result<Option<Settled>, String> {
   let key = (j, choice.clone());
   if let Some(known) = f.settled.borrow().get(&key) {
     return Ok(known.clone());
@@ -26,15 +34,31 @@ pub fn settled(f: &Loaded, j: usize, choice: &Choice) -> Result<Option<Thm>, Str
   let Kindof::Goal(g) = &f.entries[j].kind else {
     unreachable!("a claim is a goal")
   };
+  // A later reading cannot retroactively supply a premise to this step.
+  if choice.iter().any(|(name, reading)| {
+    g.from.as_ref().is_some_and(|names| names.contains(name))
+      && !f.entries[..j]
+        .iter()
+        .any(|e| matches!(&e.kind, Kindof::Premise{ label, reading: Some(r), ..} if label == name && r == reading))
+  }) {
+    return Ok(None);
+  }
   let selected = f.selected(j, g, choice)?;
   let lemmas = lemmas(f, j, g, choice)?;
   let usable: Vec<Term> = selected
     .iter()
+    .filter(|p| !unproved(&lemmas, p))
     .map(|p| p.statement.clone())
-    .filter(|s| !lemmas.iter().any(|l| l.proof.is_none() && l.claim == *s))
     .collect();
   let out = match f.l.prove(&usable, &g.claim).map_err(e)? {
-    Some(th) => Some(composed(f, th, &lemmas)?),
+    Some(th) => {
+      let whole = composed(f, th, &lemmas, &selected)?;
+      // A proof by explosion cannot become an unqualified premise in
+      // a later deduction or in an argument weighed against objections.
+      contradiction(&f.l, &whole.premises)?
+        .is_none()
+        .then_some(whole)
+    },
     None => None,
   };
   f.settled.borrow_mut().insert(key, out.clone());
@@ -46,7 +70,7 @@ struct Lemma {
   label: String,
   claim: Term,
   /// From the premises alone; `None`: not proved.
-  proof: Option<Thm>,
+  proof: Option<Settled>,
 }
 
 fn lemmas(f: &Loaded, i: usize, goal: &Goal, choice: &Choice) -> Result<Vec<Lemma>, String> {
@@ -77,17 +101,34 @@ pub fn unsettled(f: &Loaded, i: usize, choice: &Choice) -> Result<Vec<String>, S
   )
 }
 
-/// `th` with the claims it uses replaced by their own proofs.
-fn composed(f: &Loaded, mut th: Thm, lemmas: &[Lemma]) -> Result<Thm, String> {
-  for l in lemmas {
-    if let Some(p) = &l.proof
-      && th.hyps().contains(&l.claim)
-      && !p.hyps().contains(&l.claim)
-    {
-      th = f.l.prove_hyp(p, &th).map_err(e)?;
+fn unproved(lemmas: &[Lemma], p: &Premise) -> bool {
+  lemmas
+    .iter()
+    .any(|l| l.label == p.label && l.proof.is_none())
+}
+
+/// Discharge each used intermediate claim and carry only its proof's
+/// premises forward. Never look up hypotheses across the entire file.
+fn composed(f: &Loaded, mut th: Thm, lemmas: &[Lemma], selected: &[Premise]) -> Result<Settled, String> {
+  let mut premises = Vec::new();
+  for p in selected {
+    if !th.hyps().contains(&p.statement) {
+      continue;
+    }
+    if let Some(l) = lemmas.iter().find(|l| l.label == p.label) {
+      if let Some(step) = &l.proof {
+        if !step.proof.hyps().contains(&l.claim) {
+          th = f.l.prove_hyp(&step.proof, &th).map_err(e)?;
+        }
+        premises.extend(step.premises.iter().cloned());
+      }
+    } else {
+      premises.push(p.clone());
     }
   }
-  Ok(th)
+  let mut seen = std::collections::BTreeSet::new();
+  premises.retain(|p| th.hyps().contains(&p.statement) && seen.insert(p.label.clone()));
+  Ok(Settled { proof: th, premises })
 }
 
 enum Deduced {
@@ -124,7 +165,7 @@ pub fn run(f: &mut Loaded, i: usize, flags: Flags) -> Result<Vec<Row>, String> {
     .map_err(at)?;
   let mut rows = Vec::new();
   for ((c, selected), steps) in choices.iter().zip(selections).zip(steps) {
-    let mut row = one(f, &selected, &steps, &claim, expect, flags).map_err(at)?;
+    let mut row = one(f, &selected, &steps, &claim, expect, flags, (i, c)).map_err(at)?;
     row.head = headed(&label, c);
     row.readings = c.iter().map(|(_, r)| r.clone()).collect();
     rows.push(row);
@@ -186,7 +227,24 @@ fn apart(l: &mut Logic, words: &[Word], stated: &[Term], claim: &Term, c: Certif
   })
 }
 
-fn one(f: &mut Loaded, selected: &[Premise], steps: &[Lemma], claim: &Term, expect: Expect, flags: Flags) -> Result<Row, String> {
+fn one(
+  f: &mut Loaded,
+  selected: &[Premise],
+  steps: &[Lemma],
+  claim: &Term,
+  expect: Expect,
+  flags: Flags,
+  (upto, choice): (usize, &Choice),
+) -> Result<Row, String> {
+  // A failed claim and a valid premise can have identical statements.
+  // Remove the redundant failed label before building the theorem.
+  let available: Vec<_> = selected.iter().filter(|p| !unproved(steps, p)).collect();
+  let filtered: Vec<_> = selected
+    .iter()
+    .filter(|p| !unproved(steps, p) || !available.iter().any(|a| a.statement == p.statement))
+    .cloned()
+    .collect();
+  let selected = filtered.as_slice();
   let stated: Vec<Term> = selected.iter().map(|p| p.statement.clone()).collect();
   let sure_matters = selected.iter().any(|p| f.confidence(&p.label).is_some());
   let l = &mut f.l;
@@ -228,14 +286,10 @@ fn one(f: &mut Loaded, selected: &[Premise], steps: &[Lemma], claim: &Term, expe
   let open = |th: &Thm| -> Vec<&Lemma> {
     steps
       .iter()
-      .filter(|s| s.proof.is_none() && th.hyps().contains(&s.claim))
+      .filter(|s| s.proof.is_none() && th.hyps().contains(&s.claim) && !available.iter().any(|a| a.statement == s.claim))
       .collect()
   };
-  let without: Vec<Term> = stated
-    .iter()
-    .filter(|t| !steps.iter().any(|s| s.proof.is_none() && s.claim == **t))
-    .cloned()
-    .collect();
+  let without: Vec<Term> = available.iter().map(|p| p.statement.clone()).collect();
   let instead = |goal: &Term, th: Thm| -> Result<Thm, String> {
     match l.prove(&without, goal).map_err(e)? {
       Some(better) if listed => trimmed(l, better),
@@ -275,14 +329,26 @@ fn one(f: &mut Loaded, selected: &[Premise], steps: &[Lemma], claim: &Term, expe
       row.failed = Some(format!("{} {is} not proved", and_list(&missing)));
     }
   }
-  // A countermodel is a model of the premises; otherwise they may
-  // contradict each other, and then the verdict says nothing.
-  let contradictory = if matches!(result, Deduced::Refuted(_)) {
-    false
-  } else if let Some(core) = contradiction(l, selected)? {
+  let whole = match &result {
+    Deduced::Proved(th) | Deduced::Opposite(th, _) if steps.iter().any(|s| th.hyps().contains(&s.claim)) => {
+      Some(composed(f, th.clone(), steps, selected)?)
+    },
+    _ => None,
+  };
+  // Independently proved steps can rely on mutually contradictory premises.
+  let mut conflict = None;
+  if !matches!(result, Deduced::Refuted(_)) {
+    if let Some(core) = contradiction(&f.l, selected)? {
+      conflict = Some(contradict(&f.l, selected, &core));
+    } else if let Some(step) = &whole
+      && let Some(core) = contradiction(&f.l, &step.premises)?
+    {
+      conflict = Some(contradict(&f.l, &step.premises, &core));
+    }
+  }
+  let contradictory = if let Some(problem) = conflict {
     row.always.push(format!(
-      "WARNING: {}, so anything follows from the premises; this verdict says nothing about the claim.",
-      contradict(l, selected, &core)
+      "WARNING: {problem}, so anything follows from the premises; this verdict says nothing about the claim."
     ));
     // The verdict must not read as an endorsement.
     if matches!(result, Deduced::Proved(_) | Deduced::Opposite(..)) {
@@ -297,11 +363,8 @@ fn one(f: &mut Loaded, selected: &[Premise], steps: &[Lemma], claim: &Term, expe
   // shrank it, so the listing and the bound describe the same proof.
   let (support, sure) = match &result {
     Deduced::Proved(th) if !contradictory && missing.is_empty() => {
-      if steps.iter().any(|s| th.hyps().contains(&s.claim)) {
-        // The doubts are those of the premises behind the claims it uses.
-        let whole = composed(f, th.clone(), steps)?;
-        let behind = f.behind(whole.hyps());
-        (None, crate::confidence::sure(f, &behind, claim, &whole)?.1)
+      if let Some(step) = &whole {
+        (None, crate::confidence::sure(f, &step.premises, claim, &step.proof)?.1)
       } else {
         let usable: Vec<Premise> = selected
           .iter()
@@ -336,20 +399,20 @@ fn one(f: &mut Loaded, selected: &[Premise], steps: &[Lemma], claim: &Term, expe
     if let Deduced::Refuted(c) | Deduced::Opposite(_, Some(c)) = &result {
       row.model = model(f, c, claim).unwrap_or_default();
     }
-    // Behind a claim it uses are premises too.
-    let whole = match &result {
-      Deduced::Proved(th) | Deduced::Opposite(th, _) => Some(composed(f, th.clone(), steps)?),
-      _ => None,
-    };
-    if let Some(th) = whole {
-      let behind = f.behind(th.hyps());
-      let mut labels: Vec<&str> = behind.iter().map(|p| bare(&p.label)).collect();
+    if let Deduced::Proved(th) | Deduced::Opposite(th, _) = &result {
+      let behind = whole.as_ref().map_or(selected, |s| s.premises.as_slice());
+      let proof = whole.as_ref().map_or(th, |s| &s.proof);
+      let mut labels: Vec<&str> = behind
+        .iter()
+        .filter(|p| proof.hyps().contains(&p.statement))
+        .map(|p| bare(&p.label))
+        .collect();
       labels.retain(|l| {
         support
           .as_ref()
           .is_none_or(|s| s.iter().any(|x| bare(x) == *l))
       });
-      let supplied = f.unsourced(&labels);
+      let supplied = f.unsourced(&labels, upto, choice);
       if !supplied.is_empty() {
         row.unsourced = supplied.clone();
         row

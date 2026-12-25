@@ -404,3 +404,76 @@ fn a_rule_applies_to_a_thing_a_premise_does_not_name() {
     assert!(ok, "{other}: {out}");
   }
 }
+
+#[test]
+fn testimony_keeps_its_confidence_and_source_through_several_steps() {
+  let src = "seen: the witness saw the suspect\npresent: the suspect was present\n\
+    prem Witness (65%): seen \"I saw him.\"\nprem Sight: seen => present \"Seeing him places him there.\"\n\
+    clm Location from Witness, Sight: present\nclm Here from Location: present\n\
+    prem Other: seen\nclm Verdict from Here: present\nprem Later: seen\n";
+  for why in [false, true] {
+    let (ok, out) = run(src, why);
+    assert!(ok && out.matches("proved, at least 65% sure").count() == 3, "{out}");
+    assert!(!out.contains("Not in the source:"), "{out}");
+  }
+}
+
+#[test]
+fn a_named_premise_can_cover_an_unproved_claim_with_the_same_statement() {
+  let src = "duty: the city owes a duty\nliable: the city is liable\nprem Principle: duty => liable\n\
+    prem Document: duty\nclm Guess from Principle: duty\nclm Verdict from Guess, Document, Principle: liable\n\
+    clm Appeal from Verdict: liable\n";
+  let (_, out) = run(src, true);
+  assert!(!out.contains("if Guess") && !out.contains("if Verdict"), "{out}");
+  assert!(out.contains("Follows from Document and Principle."), "{out}");
+}
+
+#[test]
+fn a_step_proved_by_explosion_is_not_an_unconditional_lemma() {
+  let src = "p: the accused was present\nq: the accused is guilty\nr: the trial was fair\n\
+    prem A: p\nprem B: not p\nprem C: q => r\nclm L from A, B: q\nclm End from L, C: r\n";
+  let (ok, out) = run(src, false);
+  assert!(!ok && out.contains("if L holds"), "{out}");
+}
+
+#[test]
+fn shared_subarguments_do_not_multiply_the_reading_search() {
+  let mut src = String::from("p: a contract exists\nprem X0 [Oral]: p\nprem X0 [Written]: p\nclm X1 from X0: p\n");
+  for i in 2..=40 {
+    src.push_str(&format!("clm X{i} from X{}, X{}: p\n", i - 1, i - 2));
+  }
+  let f = load(&src).unwrap();
+  assert_eq!(
+    f.ambiguities(f.entries.len(), &[], Some(&["X40".into()]))
+      .len(),
+    1
+  );
+}
+
+#[test]
+fn a_later_reading_is_not_a_source_for_an_earlier_step() {
+  let src = "p: the charter grants a right\nq: the council must comply\n\
+   prem Text [Broad]: p \"A right is granted.\"\nclm Right from Text: p\n\
+   prem Text [Narrow]: not p\nprem Duty: p => q\nqstn End from Right, Duty: q\n";
+  let (ok, out) = run(src, true);
+  assert!(ok && out.contains("if Right holds"), "{out}");
+  assert!(!out.contains("Not in the source: Text"), "{out}");
+}
+
+#[test]
+fn combining_individually_consistent_proofs_can_reveal_a_conflict() {
+  let src = "p: the law applies\nq: damages are due\nr: costs are due\n\
+   prem A: p and q\nprem B: not p and r\nclm Damages from A: q\nclm Costs from B: r\n\
+   clm Award from Damages, Costs: q and r\n";
+  let (_, out) = run(src, false);
+  assert!(out.contains("premises A and B contradict each other"), "{out}");
+}
+
+#[test]
+fn a_count_proves_itself_without_a_named_individual() {
+  let (ok, out) = run(
+    "'person -> bool votes: votes\nprem Fact: count x. (votes x) = 1\nclm Same: count y. (votes y) = 1\n",
+    true,
+  );
+  assert!(ok, "{out}");
+}
