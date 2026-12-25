@@ -258,7 +258,15 @@ impl Logic {
   /// `tableau.rs`, which opens quantifiers wherever they are.
   pub fn prove(&self, premises: &[Term], goal: &Term) -> R<Option<Thm>> {
     if self.nums.as_deref().is_some_and(|n| n.ready) {
-      return self.prove_arith(premises, goal);
+      if let Some(th) = self.prove_arith(premises, goal)? {
+        return Ok(Some(th));
+      }
+      for t in premises.iter().chain([goal]) {
+        if self.ranges_over_numbers(t)? {
+          return self.unfolded(premises, goal, |ps, g| self.prove_over_numbers(ps, g, crate::over_numbers::MAX_STEPS));
+        }
+      }
+      return Ok(None);
     }
     self.search(premises, goal)
   }
@@ -381,7 +389,7 @@ impl Logic {
   }
 
   /// `(a, b)` for `a and b`.
-  fn dest_conj(&self, t: &Term) -> Option<(Term, Term)> {
+  pub(crate) fn dest_conj(&self, t: &Term) -> Option<(Term, Term)> {
     let (fa, b) = t.dest_comb()?;
     let (f, a) = fa.dest_comb()?;
     matches!(f.view(), View::Const(n, _) if &**n == "and").then(|| (a.clone(), b.clone()))
@@ -396,7 +404,7 @@ impl Logic {
 
   /// `search` on the problem with user definitions unfolded, its theorem
   /// carried back to the problem as written.
-  fn unfolded(&self, premises: &[Term], goal: &Term, search: impl FnOnce(&[Term], &Term) -> R<Option<Thm>>) -> R<Option<Thm>> {
+  pub(crate) fn unfolded(&self, premises: &[Term], goal: &Term, search: impl FnOnce(&[Term], &Term) -> R<Option<Thm>>) -> R<Option<Thm>> {
     let thy = &self.thy;
     let pe: Vec<Thm> = premises.iter().map(|p| self.expand(p)).collect::<R<_>>()?;
     let ge = self.expand(goal)?;
@@ -1037,7 +1045,7 @@ impl Logic {
   }
 
   /// For `every x. body`, a fresh variable and `body[v/x]`.
-  fn open_forall(&self, t: &Term, avoid: &[&Term]) -> R<Option<(Term, Term)>> {
+  pub(crate) fn open_forall(&self, t: &Term, avoid: &[&Term]) -> R<Option<(Term, Term)>> {
     let Some(ty) = self.forall_type(t) else {
       return Ok(None);
     };

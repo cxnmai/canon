@@ -1,6 +1,7 @@
 //! Goals with no `rule` or `obj` above them: a kernel proof, a certified
 //! countermodel, or neither within the search bound.
 
+use crate::bounds::bounds;
 use crate::check::{Flags, Row};
 use crate::lint::{contradict, contradiction, trimmed};
 use crate::load::{Choice, Expect, Goal, Kindof, Loaded, Word, depends_on, headed, is_builtin};
@@ -125,6 +126,7 @@ pub fn run(f: &mut Loaded, i: usize, flags: Flags) -> Result<Vec<Row>, String> {
   for ((c, selected), steps) in choices.iter().zip(selections).zip(steps) {
     let mut row = one(f, &selected, &steps, &claim, expect, flags).map_err(at)?;
     row.head = headed(&label, c);
+    row.readings = c.iter().map(|(_, r)| r.clone()).collect();
     rows.push(row);
   }
   let verdicts: Vec<&str> = rows.iter().map(|r| r.verdict).collect();
@@ -330,6 +332,10 @@ fn one(f: &mut Loaded, selected: &[Premise], steps: &[Lemma], claim: &Term, expe
       _ => Vec::new(),
     };
     row.why = why(f, selected, claim, &result, &used, flags.style);
+    row.uses = used.iter().map(|s| s.to_string()).collect();
+    if let Deduced::Refuted(c) | Deduced::Opposite(_, Some(c)) = &result {
+      row.model = model(f, c, claim).unwrap_or_default();
+    }
     // Behind a claim it uses are premises too.
     let whole = match &result {
       Deduced::Proved(th) | Deduced::Opposite(th, _) => Some(composed(f, th.clone(), steps)?),
@@ -345,6 +351,7 @@ fn one(f: &mut Loaded, selected: &[Premise], steps: &[Lemma], claim: &Term, expe
       });
       let supplied = f.unsourced(&labels);
       if !supplied.is_empty() {
+        row.unsourced = supplied.clone();
         row
           .why
           .insert(1, format!("Not in the source: {}.", and_list(&supplied)));
@@ -570,6 +577,17 @@ fn fix(f: &mut Loaded, selected: &[Premise], claim: &Term, result: &Deduced, st:
     Deduced::Refuted(_) => {
       let found = missing_premises(&mut f.l, selected, claim)?;
       let flipped = flips(&mut f.l, selected, claim, false)?;
+      let bounds = if found.is_empty() {
+        let written: Vec<Term> = selected
+          .iter()
+          .filter(|p| !is_builtin(&f.l, &p.label))
+          .map(|p| p.statement.clone())
+          .collect();
+        let size = max_domain(&f.l);
+        bounds(&mut f.l, &stated, &written, claim, size)?
+      } else {
+        Vec::new()
+      };
       let l = &f.l;
       // A reading that amounts to adding a suggested premise is named
       // beside it, not listed again: {P, B} proves the reading V, and V
@@ -611,6 +629,12 @@ fn fix(f: &mut Loaded, selected: &[Premise], claim: &Term, result: &Deduced, st:
           };
           out.push(format!("  {}{note}", st.paint(&format!("+ {}", said.join("  +  ")), Paint::Added)));
         }
+      }
+      for b in &bounds {
+        if out.is_empty() {
+          out.push("It would follow with one more bound, the weakest that does it, for example:".to_string());
+        }
+        out.push(format!("  {}", st.paint(&format!("+ {}", say(l, &f.glosses, b)), Paint::Added)));
       }
       let rest: Vec<String> = flipped
         .iter()

@@ -6,30 +6,6 @@ Two groups. **Ready to build** has features whose meaning is settled: what is le
 
 ## Ready to build
 
-### 7. Narrower groups that follow from a premise
-
-A group's rate gives way to a narrower group's only when the narrower condition contains the broader one (`smoker x and heavy x`). From `every x. heavy x => smoker x` Canon does not see it, and reports the two rates as contradicting each other.
-
-*Default:* narrower means the premises prove that every member of one group is in the other.
-
-### 8. Repairs for numeric claims
-
-`--fix` finds missing premises for claims about properties but often reports "Nothing found" for numbers and chances, where the missing premise is usually one bound.
-
-*Default:* propose the weakest single bound that makes the claim follow.
-
-### 9. Machine-readable output
-
-There is no `--json`. Editors, and programs that write `.cn` files and act on the result, have to read English.
-
-*Default:* one object per goal with the verdict, premises used and counterexample; marked unstable while Canon is in early development.
-
-### 14. Comparing two versions
-
-When an argument is revised, the question is what changed: which verdicts moved, and because of which line. `canon diff old.cn new.cn` could answer it from what `check` already computes.
-
-*Default:* match lines by label, and report the rest as added or removed.
-
 ### 17. Things without names
 
 A rule nothing contradicts supports claims about things the file does not name. Once one named bird does not fly, "birds normally fly" is weighed for the named things only, and "some bird flies" loses its support. An unnamed thing a premise speaks of (`some x. bird x`) could be given a name for the purpose.
@@ -47,18 +23,6 @@ A weighed goal calls the prover many times. With duties and numbers in one file,
 Some premises are true only in an endless situation ("everyone has a parent, no one is their own ancestor"), and there Canon can only say `unknown`: the model search looks at a few things. A check for the usual patterns (an order without an end) with a kernel proof over the numbers would settle most of them.
 
 *Default:* only where the ordinary search finds nothing.
-
-### 22. Quantifying over numbers
-
-Quantifying over numbers is an error ("not supported yet"), so "every price above 10" cannot be stated.
-
-*Default:* the ordinary meaning over whole numbers; `unknown` where the prover cannot settle it.
-
-### 23. Whole-number reasoning
-
-Whole-number reasoning is partial: from `2 * x = y`, Canon does not see that `y = 5` is impossible. Parity and divisibility need a real integer procedure (Omega or cutting planes) with kernel-checked steps.
-
-*Default:* same verdicts, fewer `unknown`.
 
 ### 24. Chances with unstated values
 

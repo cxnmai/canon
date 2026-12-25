@@ -57,6 +57,7 @@ pub fn run(f: &mut Loaded, i: usize, flags: Flags) -> Result<Vec<Row>, String> {
   for c in &choices {
     let mut row = one(f, i, c, flags)?;
     row.head = headed(&label, c);
+    row.readings = c.iter().map(|(_, r)| r.clone()).collect();
     rows.push(row);
   }
   let verdicts: Vec<&str> = rows.iter().map(|r| r.verdict).collect();
@@ -131,6 +132,18 @@ fn one(f: &mut Loaded, i: usize, choice: &Choice, flags: Flags) -> Result<Row, S
     let d = decisiveness(f, &theory, &claim, &a).map_err(at)?;
     if flags.why {
       row.why = why(f, &theory, &a, &d, opposite.as_ref().filter(|_| refuted), flags.style);
+      let decided = if refuted { opposite.as_ref().unwrap_or(&a) } else { &a };
+      for label in theory.items.iter().map(|it| rule_of(&it.label)) {
+        let used = decided.for_claim.iter().any(|&i| {
+          let arg = &decided.arguments[i];
+          arg.status == Status::In && arg.uses.iter().any(|u| rule_of(u) == label)
+        });
+        if used && !f.builtin(label) && !row.uses.iter().any(|u| u == label) {
+          row.uses.push(label.to_string());
+        }
+      }
+      let uses: Vec<&str> = row.uses.iter().map(String::as_str).collect();
+      row.unsourced = f.unsourced(&uses);
       // Items no argument (for or against) and no answer used: they
       // play no part, or were translated so that they cannot connect.
       let both: Vec<&Assessment> = std::iter::once(&a)

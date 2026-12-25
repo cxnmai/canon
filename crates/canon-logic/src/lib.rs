@@ -28,6 +28,7 @@ mod finite;
 mod intuit;
 mod linear;
 mod num;
+mod over_numbers;
 mod rewrite;
 mod tableau;
 use canon_kernel::{KernelError, Term, Theory, Thm, Type, TypeKind, View};

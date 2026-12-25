@@ -181,6 +181,40 @@ example.cn: all expectations met.
 Likewise, if a premise has two readings, a goal is checked under each, and
 a rate may apply under one reading and not the other.
 
+A group is narrower too when the premises say so. Nothing in "smokes
+heavily" contains "smokes", but `In` does the same work:
+
+```cn
+'person ann: Ann
+'person bo: Bo
+'person -> bool smoker: smokes
+'person -> bool heavy: smokes heavily
+'person -> bool ill: falls ill
+prem In: every x. heavy x => smoker x
+prem Most: chance x. (ill x given smoker x) = 30%
+prem Heavy: chance x. (ill x given heavy x) = 70%
+prem Ann: heavy ann
+prem Bo: smoker bo
+clm AnnIll: ill ann
+rfte BoIll: ill bo
+```
+
+```output check --why
+AnnIll  proved, at least 70% sure  Ann falls ill.
+  Follows from Heavy:ann and Ann.
+  Not used: In, Most and Bo.
+  How sure: at least 70%; each premise's doubt counts against it: Heavy:ann 30%.
+
+BoIll   refuted                    Bo falls ill.
+  Its opposite follows from Most:bo and Bo.
+  For example, with every premise true:
+    Ann smokes, smokes heavily, and falls ill.
+    Bo smokes, does not smoke heavily, and does not fall ill.
+
+1 warning: run `canon lint example.cn`.
+example.cn: all expectations met.
+```
+
 The narrower rate replaces the broader one even when it decides nothing,
 at exactly 50%. Then nothing follows either way:
 

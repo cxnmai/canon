@@ -227,6 +227,32 @@ The exit status is 0 when every goal meets its expectation, 1 when some
 goal does not, and 2 when the file cannot be read or has an error. Warnings
 do not change it.
 
+## Verdicts for programs
+
+`canon check --json FILE` prints the same results as one JSON object: each
+goal with its verdict, whether it met its expectation, the premises it
+rests on and the counterexample. The exit status is the same, and a file
+that does not load gives an object with an `error`. The format is marked
+`unstable`: it may change while Canon is young.
+
+## What a revision changed
+
+`canon diff OLD NEW` compares two versions of an argument. It matches lines
+by label and lists those added, removed and changed; then the goals whose
+verdict moved, and the changed line that moved it (the one that, put back
+as it was, brings the old verdict back):
+
+```text
+Lines:
+  ~ prem Rain: rain or snow
+      was: prem Rain: rain
+Verdicts:
+  Wet: proved -> does not follow, because of Rain
+```
+
+The exit status is 0 when no verdict moved, 1 when one did, and 2 when a
+file cannot be read.
+
 ## See also
 
 - `canon docs goals`: `prem`, `clm`, `rfte`, `qstn`

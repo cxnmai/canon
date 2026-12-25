@@ -7,25 +7,6 @@ claims more than Canon found.
 
 ## What you cannot say
 
-### Quantifying over numbers
-
-`every` and `some` range over things, not numbers. Number words and
-arithmetic work in premises and claims, but not under a quantifier:
-
-```cn error
-num n: a number
-prem P: every k : num. k = k
-clm C: n = n
-```
-
-```output check number_quantifier.cn
-number_quantifier.cn: line 2: premise `P` quantifies over numbers (`every`/`some` over a `num`), which is not supported yet
-```
-
-State what you need about each number word instead (`canon docs numbers`).
-A fact about every person's age is a rule over the people (`every p. ...`
-with `age p` inside), not over the numbers.
-
 ### Chances inside `every` and `some`
 
 A chance is how often something happens among the cases. It cannot sit
@@ -189,31 +170,27 @@ C  unknown  The x is 7.
 square.cn: all expectations met.
 ```
 
-### Whole numbers and fractions
+### Statements about every number
 
-Canon reasons about sums and comparisons of number words as if they could be
-fractions, and adds some whole-number reasoning on top. Some claims that
-need whole numbers are not proved:
+There are endlessly many numbers, so Canon settles a statement about every
+or some number by proof alone. It tries the numbers the argument speaks of,
+and does not reason by counting up from 0:
 
 ```cn
-num x: the x
-num y: the y
-prem P: 2 * x + 2 * y = 7
-qstn C: x = 0
+def even := \n : num. some k : num. n = 2 * k
+def odd := \n : num. some k : num. n = 2 * k + 1
+qstn All: every n : num. even n or odd n
 ```
 
-```output check --why parity.cn
-C  unknown  The x is 0.
+```output check --why numbers.cn
+All  unknown  every n. even n or odd n
   No proof found, and no counterexample; numbers were only tried at some values, not all.
 
-parity.cn: all expectations met.
+numbers.cn: all expectations met.
 ```
 
-No whole numbers satisfy `P`, so every claim follows from it; Canon does not
-see that here. Some such cases are seen (from `3 * x = 1`, Canon proves any claim about
-`x`), but `canon lint` does not report those premises as contradictory. If a claim
-about numbers looks too easy to prove, check that the premises can hold
-together by working a case by hand.
+A number that is even and odd at once is refuted, though (`canon docs
+numbers`): `unknown` here says only that no proof was found.
 
 ### Very large products
 

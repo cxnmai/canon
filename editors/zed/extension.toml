@@ -9,5 +9,5 @@ repository = "https://github.com/cxnmai/canon"
 # The grammar lives in this repository; `rev` is a commit that has it.
 [grammars.canon]
 repository = "https://github.com/cxnmai/canon"
-rev = "805c1ebb6d65278a3dc6de7ddd0809178e40198a"
+rev = "00292b73cb6c922027f5f0abee3f899333214964"
 path = "editors/tree-sitter-canon"

@@ -2,6 +2,8 @@
 //! second forms of a meaning, lines not in the source, and where an error is.
 
 use crate::check::{Flags, check};
+use crate::diff;
+use crate::json;
 use crate::lint;
 use crate::load::load;
 use crate::read;
@@ -267,4 +269,120 @@ fn subtraction_needs_the_smaller_number_to_be_smaller() {
   load(&format!("{BUDGET}prem L: s <= b and b - s >= 40\n")).unwrap();
   assert!(error(&format!("{BUDGET}prem L: s <= b or b - s >= 40\n")).contains("`s <= b`"));
   assert!(error(&format!("{BUDGET}prem W: s <= b\nprem L: ought (b - s >= 40)\n")).contains("a duty"));
+}
+
+const SMOKING: &str = "'person ann: Ann\n'person bo: Bo\n'person -> bool smoker: smokes\n'person -> bool heavy: smokes heavily\n\
+  'person -> bool ill: falls ill\nprem Most: chance x. (ill x given smoker x) = 30%\nprem Heavy: chance x. (ill x given heavy x) = 70%\n\
+  prem Ann: heavy ann and smoker ann\nprem Bo: smoker bo\n";
+
+#[test]
+fn a_group_is_narrower_when_the_premises_say_so() {
+  let goals = "clm A: ill ann\nrfte B: ill bo\n";
+  let (ok, out) = run(&format!("{SMOKING}prem In: every x. heavy x => smoker x\n{goals}"), true);
+  assert!(ok && out.contains("at least 70% sure"), "{out}");
+  assert!(!out.contains("contradict"), "{out}");
+  // Without it, or when the two are the same group, neither gives way.
+  for link in ["", "prem In: every x. heavy x = smoker x\n"] {
+    let (_, out) = run(&format!("{SMOKING}{link}{goals}"), true);
+    assert!(out.contains("contradict"), "{link}: {out}");
+  }
+}
+
+#[test]
+fn json_has_every_goal_and_escapes_text() {
+  let mut f = load("rain: it \"rains\" \\ pours\nwet: wet\nprem R: rain\nclm C: wet\nclm D: rain\n").unwrap();
+  let (ok, out) = json::check(&mut f, "a \"b\".cn", &[]).unwrap();
+  assert!(!ok);
+  for part in [
+    r#""file": "a \"b\".cn""#,
+    r#""label": "C""#,
+    r#""verdict": "does not follow", "met": false"#,
+    r#""verdict": "proved", "met": true"#,
+    r#""uses": ["R"]"#,
+    r#"\"rains\" \\ pours"#,
+  ] {
+    assert!(out.contains(part), "{part} in {out}");
+  }
+  assert!(json::error("f", "line 1\nx").contains(r"line 1\nx"));
+}
+
+#[test]
+fn diff_names_the_line_that_moved_a_verdict() {
+  let words = "rain: it rains\nsnow: it snows\nwet: the street is wet\n";
+  let old = format!("{words}prem Rain: rain\nprem Rule: rain => wet\nclm Wet: wet\n");
+  let diff = |new: &str| {
+    let dir = std::path::Path::new(".");
+    let version = |src| diff::Version { path: "f.cn", src, dir };
+    let mut out = String::new();
+    let moved = diff::diff(&version(&old), &version(new), crate::style::Style::default(), &mut out).unwrap();
+    (moved, out)
+  };
+  let (moved, out) = diff(&old.replace("prem Rain: rain\n", "prem Rain: rain or snow\nprem Snow: snow\n"));
+  assert!(moved, "{out}");
+  assert!(out.contains("+ prem Snow: snow"), "{out}");
+  assert!(out.contains("Wet: proved -> does not follow, because of Rain"), "{out}");
+  // Layout is no difference.
+  let (moved, out) = diff(&old.replace("rain => wet", "rain   =>  wet"));
+  assert!(!moved && out.contains("No line differs"), "{out}");
+}
+
+#[test]
+fn statements_about_every_number() {
+  let src = "'item lamp: the lamp\n'item -> num price: the price of\n'item -> bool dear: is dear\nnum limit: the limit\n\
+    prem Dear: every x : 'item. every n : num. price x = n and n > 10 => dear x\nprem Lamp: price lamp = 12\nprem L: limit = 9\n\
+    clm C: dear lamp\nclm Above: every n : num. n > limit => n >= 10\nclm Next: every n : num. some m : num. m > n\n\
+    clm Same: some n : num. price lamp = n + 2\n\
+    rfte Most: every n : num. n > price lamp\nrfte Low: every n : num. n > limit => n >= 11\nrfte None: some n : num. n < 0\n";
+  let (ok, out) = run(src, false);
+  assert!(ok, "{out}");
+}
+
+#[test]
+fn a_premise_about_every_number_can_still_be_true() {
+  // A certified model, so nothing follows from the premise by accident.
+  let src = "num n: the size\nprem A: every k : num. k < n => k <= 4\nrfte C: n = 3\nrfte D: n >= 6\nclm E: n <= 5\n";
+  let (ok, out) = run(src, true);
+  assert!(ok, "{out}");
+  assert!(!out.contains("contradict"), "{out}");
+}
+
+const PARITY: &str = "def even := \\n : num. some k : num. n = 2 * k\ndef odd := \\n : num. some k : num. n = 2 * k + 1\n\
+  num a: the first\nnum b: the second\n";
+
+#[test]
+fn parity_is_decided_where_it_can_be() {
+  let src = format!(
+    "{PARITY}prem A: odd a\nprem B: odd b\nclm Sum: even (a + b)\nclm Not: not (even a)\nrfte Same: a = b\nclm Seven: not (2 * a = 7)\n"
+  );
+  let (ok, out) = run(&src, false);
+  assert!(ok, "{out}");
+}
+
+#[test]
+fn a_missing_bound_is_the_weakest_one() {
+  let fixes = |src: &str| {
+    let mut f = load(src).unwrap();
+    let mut out = String::new();
+    let flags = Flags {
+      fix: true,
+      ..Flags::default()
+    };
+    check(&mut f, flags, &mut out).unwrap();
+    out
+  };
+  let out = fixes("num price: the price\nnum budget: the budget\nprem P: price = 40\nrfte C: price <= budget\n");
+  assert!(out.contains("+ The budget is at least 40."), "{out}");
+  let out = fixes("rain: it rains\nwet: it is wet\nprem P: chance (wet given rain) = 90%\nrfte C: chance (wet) >= 45%\n");
+  assert!(out.contains("+ The chance that it rains is at least 50%."), "{out}");
+  // The claim itself is no repair.
+  let out = fixes("num a: the speed\nprem P: a >= 10\nrfte C: a * 3 > 70\n");
+  assert!(out.contains("Nothing found"), "{out}");
+}
+
+#[test]
+fn a_sampled_number_statement_is_checked_exactly() {
+  // `every m. x >= m` holds of the numbers tried, and of no `x` in truth.
+  let src = "num x: the x\nnum y: the y\nprem P: (some m : num. m > y) => (every m : num. x >= m)\nqstn C: x = 0\n";
+  let (ok, out) = run(src, true);
+  assert!(ok && !out.contains("does not follow"), "{out}");
 }

@@ -144,7 +144,7 @@ impl Logic {
 
   /// For `t = (every x. body)` over a finite type with values `v0 … v(n-1)`:
   /// `⊢ t = body[v0] and … and body[v(n-1)]`; for `?`, the disjunction.
-  fn quant_conv(&self, t: &Term, lam: &Term, forall: bool) -> R<Thm> {
+  pub(crate) fn quant_conv(&self, t: &Term, lam: &Term, forall: bool) -> R<Thm> {
     let thy = &self.thy;
     let View::Abs(_, ty) = lam.view() else {
       return shape("quant_conv: not an abstraction");
@@ -307,6 +307,9 @@ impl Logic {
           self.eqf_intro(&self.distinct(&ci, &cj)?)?
         };
         Ok(thy.trans(&step, &table)?)
+      },
+      ("forall" | "exists", [lam]) if self.nums.is_some() && matches!(lam.view(), View::Abs(_, ty) if *ty == Self::num_ty()?) => {
+        self.eval_over_numbers(t)
       },
       (q @ ("forall" | "exists"), [lam]) if matches!(lam.view(), View::Abs(..)) => {
         let conv = self.quant_conv(t, lam, q == "forall")?;

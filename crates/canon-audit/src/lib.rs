@@ -251,6 +251,15 @@ fn search_from(l: &mut Logic, holds: &[Term], fails: Option<&Term>, least: usize
     numbers_sampled: false,
     cannot_search: None,
   };
+  let mut ranging = false;
+  let mut largest_written = 0;
+  if l.nums().is_some() {
+    for t in holds.iter().chain(fails) {
+      ranging |= l.ranges_over_numbers(t)?;
+      largest_written = largest_written.max(largest(l, l.expand(t)?.concl()));
+    }
+  }
+  let top = if ranging { largest_written.saturating_add(2).min(MAX_TOP) } else { 0 };
   for d in levels {
     let mut capped = false;
     for sizes in size_vectors(sorts.len(), d) {
@@ -259,10 +268,10 @@ fn search_from(l: &mut Logic, holds: &[Term], fails: Option<&Term>, least: usize
         .zip(&sizes)
         .map(|(s, &n)| domain(l, s, n))
         .collect::<R<Vec<_>>>()?;
-      let m = Model { l, doms, budget };
+      let m = Model { l, doms, budget, top };
       match m.search(holds, fails)? {
         Search::Found(c) => return Ok(Outcome::Model(c)),
-        Search::Exhausted { sampled } => searched.numbers_sampled |= sampled,
+        Search::Exhausted { sampled } => searched.numbers_sampled |= sampled || ranging,
         Search::TooLarge => capped = true,
         Search::Unsupported(why) => {
           searched.up_to = 0;
@@ -278,6 +287,34 @@ fn search_from(l: &mut Logic, holds: &[Term], fails: Option<&Term>, least: usize
     searched.up_to = d;
   }
   Ok(Outcome::NoModel(searched))
+}
+
+/// The largest number a binder of numbers is ever tried at.
+const MAX_TOP: u128 = 60;
+
+/// The largest number written in `t`.
+fn largest(l: &Logic, t: &Term) -> u128 {
+  fn go(l: &Logic, t: &Term, out: &mut u128) {
+    if let Some(v) = l.numeral_value(t) {
+      *out = (*out).max(v);
+      return;
+    }
+    match t.view() {
+      View::Comb(f, x) => {
+        go(l, f, out);
+        go(l, x, out);
+      },
+      View::Abs(..) => {
+        if let Some(Ok((_, b))) = t.dest_abs("x·") {
+          go(l, &b, out);
+        }
+      },
+      _ => {},
+    }
+  }
+  let mut out = 0;
+  go(l, t, &mut out);
+  out
 }
 
 /// Every way to give `k` sorts sizes in `1 ..= d` with the largest exactly `d`
@@ -360,6 +397,8 @@ struct Model<'a> {
   doms: Vec<Dom>,
   /// Most propositional variables grounding may create (`MAX_GROUND_VARS`).
   budget: u64,
+  /// The largest number a binder of numbers is tried at.
+  top: u128,
 }
 
 // ---- SAT-backed search (untrusted): ground the formulas over the domain ----
@@ -813,6 +852,22 @@ impl Model<'_> {
                 _ => Ok(Sym::B(g.cmp_cases(&x, &y, |p, q| p <= q))),
               }
             },
+            // Endlessly many numbers: tried at a few here, and settled by
+            // proof when the model is certified.
+            (q @ ("forall" | "exists"), [p]) if matches!(p.view(), View::Abs(_, ty) if self.l.nums().is_some_and(|n| n.ty == *ty)) => {
+              let (v, body) = p
+                .dest_abs(&format!("#{}", env.len()))
+                .and_then(Result::ok)
+                .ok_or(Stop::Unsupported)?;
+              let mut bits = Vec::new();
+              for k in 0..=self.top {
+                env.push((v.clone(), Sym::N(k)));
+                let r = b(&body, g, env);
+                env.pop();
+                bits.push(r?);
+              }
+              Ok(Sym::B(if q == "forall" { g.and_all(bits) } else { g.or_all(bits) }))
+            },
             (q @ ("forall" | "exists"), [p]) => match self.ground(g, p, env)? {
               Sym::F(vs) => {
                 let bits = vs.into_iter().map(gate).collect::<Result<Vec<_>, _>>()?;
@@ -1188,7 +1243,8 @@ impl Model<'_> {
       })
       .collect();
     match self.certify(holds, fails, params, &env) {
-      Ok(c) => Ok(Search::Found(c)),
+      Ok(Some(c)) => Ok(Search::Found(c)),
+      Ok(None) => Ok(Search::Exhausted { sampled: true }),
       Err(AuditError::Logic(LogicError::Unsupported(why))) => Ok(Search::Unsupported(why)),
       Err(e) => Err(e),
     }
@@ -1337,7 +1393,9 @@ impl Model<'_> {
     Ok(t)
   }
 
-  fn certify(&self, holds: &[Term], fails: Option<&Term>, params: &[Term], env: &[(Term, Val)]) -> R<Certificate> {
+  /// The certificate for `env`; `None` when some statement about every
+  /// number, tried at a few of them only, turns out the other way.
+  fn certify(&self, holds: &[Term], fails: Option<&Term>, params: &[Term], env: &[(Term, Val)]) -> R<Option<Certificate>> {
     let l = self.l;
     let theta: Vec<(Term, Term)> = params
       .iter()
@@ -1348,13 +1406,27 @@ impl Model<'_> {
       let th = l.thy.inst(&theta, &l.thy.refl(t)?)?;
       Ok(th.concl().dest_eq().expect("refl").0.clone())
     };
-    let premises = holds
+    let mut verdicts = Vec::new();
+    for (t, want) in holds
       .iter()
-      .map(|q| Ok(l.eqt_elim(&l.eval(&inst(q)?)?)?))
+      .map(|q| (q, "T"))
+      .chain(fails.map(|c| (c, "F")))
+    {
+      let th = l.eval(&inst(t)?)?;
+      let is = th.concl().dest_eq().expect("equation").1;
+      if self.top > 0 && !matches!(is.view(), View::Const(c, _) if &**c == want) {
+        return Ok(None);
+      }
+      verdicts.push(th);
+    }
+    let negated_conclusion = match fails {
+      Some(_) => Some(l.eqf_elim(&verdicts.pop().expect("the claim's"))?),
+      None => None,
+    };
+    let premises = verdicts
+      .iter()
+      .map(|th| Ok(l.eqt_elim(th)?))
       .collect::<R<Vec<Thm>>>()?;
-    let negated_conclusion = fails
-      .map(|c| Ok::<_, AuditError>(l.eqf_elim(&l.eval(&inst(c)?)?)?))
-      .transpose()?;
     for th in premises.iter().chain(negated_conclusion.iter()) {
       assert!(th.hyps().is_empty(), "certificates are hypothesis-free");
     }
@@ -1362,7 +1434,7 @@ impl Model<'_> {
       .iter()
       .map(|(p, v)| (l.print_plain(p), plain_value(l, v)))
       .collect();
-    Ok(Certificate {
+    Ok(Some(Certificate {
       sorts: self
         .doms
         .iter()
@@ -1373,7 +1445,7 @@ impl Model<'_> {
       elements: self.doms.iter().flat_map(|d| d.elems.clone()).collect(),
       premises,
       negated_conclusion,
-    })
+    }))
   }
 }
 

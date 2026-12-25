@@ -803,7 +803,7 @@ impl Logic {
     }
     let found = if matches!(g2.view(), View::Const(c, _) if &**c == "T") {
       Some(self.truth().clone())
-    } else if let Some(f) = self.lin_refute(&facts)? {
+    } else if let Some(f) = self.lin_refute_whole(&facts)? {
       Some(self.contr(&g2, &f)?)
     } else if let Some(th) = self.lin_prove(&facts, &g2)? {
       Some(th)

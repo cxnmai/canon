@@ -133,40 +133,113 @@ The comparisons can come from rules too (`every c. listed c => notice =
 60`). A product `x * y`, or `age p` for a person that is not named, counts
 as one unknown unless premises give it a value.
 
+## Every number
+
+`every n : num.` and `some n : num.` speak of all whole numbers. The type is
+written out unless a word fixes it:
+
+```cn
+'item lamp: the lamp
+'item -> num price: the price of
+'item -> bool dear: is dear
+prem Dear: every x : 'item. every n : num. price x = n and n > 10 => dear x
+prem Lamp: price lamp = 12
+clm C: dear lamp
+clm Least: some n : num. every m : num. n <= m
+rfte Most: every n : num. n > price lamp
+```
+
+```output check --why
+C      proved   The lamp is dear.
+  Follows from Dear and Lamp.
+
+Least  proved   There is some n such that for every m, n is at most m.
+  Follows from no premise at all: it is true by logic alone.
+  Not used: Dear and Lamp.
+
+Most   refuted  For every n, the price of the lamp is less than n.
+  Its opposite follows from no premise at all: the claim is false by logic alone.
+  For example, with every premise true:
+    The lamp is dear.
+
+example.cn: all expectations met.
+```
+
+Definitions about numbers work too, so parity can be said and used:
+
+```cn
+def even := \n : num. some k : num. n = 2 * k
+def odd := \n : num. some k : num. n = 2 * k + 1
+num left: the left pile
+num right: the right pile
+prem Left: odd left
+prem Right: odd right
+clm Both: even (left + right)
+rfte Same: left = right
+```
+
+```output check --why
+Both  proved           even(the left pile plus the right pile).
+  Follows from Left and Right.
+
+Same  does not follow  The left pile is the right pile.
+  Every premise can be true while it is false, for example if:
+    The left pile is 1.
+    The right pile is 3.
+
+example.cn: all expectations met.
+```
+
 ## Limits
 
-Canon's number reasoning is not complete for whole numbers. It knows that
-`x < y` means `x + 1 <= y`, and it splits an equation into its two bounds,
-so `x + y = 1` gives `x = 0 or x = 1`. That twice a number is never odd is
-beyond it. When Canon has no proof and no counterexample, the verdict is
-`unknown`, and says how the search went:
+Numbers are whole, and Canon uses that: `x < y` means `x + 1 <= y`, and
+twice a number is never odd:
 
 ```cn
 num x: the number of pairs
 num y: the number of shoes
 prem Pairs: 2 * x = y
-qstn Odd: not (y = 5)
+clm Odd: not (y = 5)
 ```
 
-```output check --why example.cn
-Odd  unknown  The number of shoes is not 5.
-  No proof found, and no counterexample; numbers were only tried at some values, not all.
+```output check --why
+Odd  proved  The number of shoes is not 5.
+  Follows from Pairs.
 
 example.cn: all expectations met.
 ```
 
-"Only tried at some values" is the sampling note. Canon cannot try every
-number. A word a premise fixes takes that value. Any other is tried at the
-values that solve the equations, and at values near the numbers the file
+The method does not find everything that follows. When Canon has no proof
+and no counterexample, the verdict is `unknown`, and says how the search
+went. "Only tried at some values" is the sampling note. Canon cannot try
+every number. A word a premise fixes takes that value. Any other is tried at
+the values that solve the equations, and at values near the numbers the file
 mentions. So `does not follow` always comes with a counterexample you can
 check, but `unknown` means only "not found". Do not read it as "false".
 
-A premise that no whole number satisfies, such as `2 * x = 1`, is not
-always recognised as a contradiction. A conclusion proved from it says
-nothing, and `lint` may not warn. Write numbers so that every premise has a
-solution.
+## The bound that is missing
 
-Statements cannot yet quantify over numbers: there is no `every n : num.`.
+When a claim fails for want of a number, `--fix` looks for the weakest
+single bound that makes it follow. For chances it counts in whole percents:
+
+```cn
+'person ann: Ann
+'person -> num age: the age of
+'person -> bool votes: may vote
+prem Rule: every p. age p >= 18 => votes p
+rfte C: votes ann
+```
+
+```output check --fix
+C  does not follow  Ann may vote.
+  It would follow with one more bound, the weakest that does it, for example:
+    + The age of Ann is at least 18.
+
+example.cn: all expectations met.
+```
+
+A bound that gives the claim by itself, or that contradicts the premises, is
+not offered.
 
 ## What a proof rests on
 

@@ -792,12 +792,20 @@ impl Loaded {
           .map(|p| p.statement.clone())
           .collect()
       });
-      if self
-        .l
-        .prove(plain, &n.cond)
-        .map_err(|x| format!("{x:?}"))?
-        .is_some()
-      {
+      let follows = |t: &Term| -> Result<bool, String> {
+        Ok(
+          self
+            .l
+            .prove(plain, t)
+            .map_err(|x| format!("{x:?}"))?
+            .is_some(),
+        )
+      };
+      let narrower = match &n.inside {
+        None => true,
+        Some((there, back)) => follows(there)? && !follows(back)?,
+      };
+      if narrower && follows(&n.cond)? {
         out.push(broader);
       }
     }
@@ -1221,6 +1229,8 @@ struct Rate {
   /// The group's condition and what most of it does (or does not do), at the thing.
   cond: Option<Term>,
   event: Term,
+  /// The condition of any member of the kind (`MEMBER`), if there is one.
+  any: Option<(Term, Term)>,
   /// What applying the rate concludes and how sure that is; `None` when the
   /// rate is not decisive (50% or in between, or too doubtful).
   applied: Option<(Term, Percent)>,
@@ -1236,6 +1246,10 @@ pub struct Narrowing {
   pub narrower: (String, Option<String>),
   /// The narrower group's condition, at the thing.
   pub cond: Term,
+  /// When its condition does not contain the broader one as written: that
+  /// every member of it is in the broader group, for the premises to prove,
+  /// and the other way round, which they must not.
+  pub inside: Option<(Term, Term)>,
 }
 
 /// Apply each group rate (`chance x. (votes x given teacher x) = 80%`) to
@@ -1245,6 +1259,9 @@ pub struct Narrowing {
 /// a doubtful one applies nothing, but still counts as the narrower group's
 /// rate. Which rate a thing takes is decided per goal (`Loaded::selected`),
 /// by the returned `Narrowing`s.
+/// Any member of a group, in what the premises have to prove of it.
+const MEMBER: &str = "member·";
+
 fn apply_rates(l: &Logic, words: &[Word], entries: &mut Vec<Entry>) -> Result<Vec<Narrowing>, String> {
   const HALF: Percent = Percent { mantissa: 50, decimals: 0 };
   let mut rates: Vec<Rate> = Vec::new();
@@ -1289,7 +1306,17 @@ fn apply_rates(l: &Logic, words: &[Word], entries: &mut Vec<Entry>) -> Result<Ve
         },
         None => None,
       };
+      let any = {
+        let (v, body) = lam
+          .dest_abs(MEMBER)
+          .expect("abstraction")
+          .map_err(|x| format!("{x:?}"))?;
+        cond
+          .as_ref()
+          .and(body.dest_comb().map(|(_, a)| (v.clone(), a.clone())))
+      };
       rates.push(Rate {
+        any,
         src,
         thing: w.name.clone(),
         cond,
@@ -1324,6 +1351,27 @@ fn apply_rates(l: &Logic, words: &[Word], entries: &mut Vec<Entry>) -> Result<Ve
           broader: (format!("{}:{}", key(entries, r.src).0, r.thing), key(entries, r.src).1),
           narrower: key(entries, s.src),
           cond: c.clone(),
+          inside: None,
+        });
+      } else if s.thing == r.thing
+        && s.event == r.event
+        && s.src != r.src
+        && let (Some(c), Some((v, few)), Some((_, many))) = (&s.cond, &s.any, &r.any)
+        && !ps.iter().all(|x| pr.contains(x))
+        && few.ty() == many.ty()
+      {
+        let every = |p: &Term, q: &Term| -> Result<Term, String> {
+          let all = Term::abs(v, &l.mk_binop("imp", p, q).map_err(|x| format!("{x:?}"))?).map_err(|x| format!("{x:?}"))?;
+          let ty = Type::fun(all.ty().clone(), Type::bool()).map_err(|x| format!("{x:?}"))?;
+          Term::constant("forall", ty)
+            .and_then(|k| Term::comb(&k, &all))
+            .map_err(|x| format!("{x:?}"))
+        };
+        narrowings.push(Narrowing {
+          broader: (format!("{}:{}", key(entries, r.src).0, r.thing), key(entries, r.src).1),
+          narrower: key(entries, s.src),
+          cond: c.clone(),
+          inside: Some((every(few, many)?, every(many, few)?)),
         });
       }
     }
@@ -1672,13 +1720,6 @@ pub fn load_in(src: &str, dir: &Path, open: &[PathBuf]) -> Result<Loaded, String
         return Err(format!(
           "line {n}: {what} puts ought, may or always inside a chance, but a chance is about how often things happen among the cases, \
            not about what is required in a situation; write the duty outside, like `chance (sick) > 50% => ought treat`"
-        ));
-      }
-      if let Some(num) = l.nums().map(|x| &x.ty)
-        && binds(&t, num)
-      {
-        return Err(format!(
-          "line {n}: {what} quantifies over numbers (`every`/`some` over a `num`), which is not supported yet"
         ));
       }
       let (t, needs) = minus::without(l, &t).map_err(|x| format!("line {n}: {x}"))?;
@@ -2042,6 +2083,10 @@ pub fn load_in(src: &str, dir: &Path, open: &[PathBuf]) -> Result<Loaded, String
     let serial = lift(&mut l, &words, &mut entries)?;
     for n in &mut narrowings {
       n.cond = l.lift(&n.cond).map_err(formula_error)?;
+      if let Some((there, back)) = &mut n.inside {
+        *there = l.lift(there).map_err(formula_error)?;
+        *back = l.lift(back).map_err(formula_error)?;
+      }
     }
     entries.insert(0, serial);
   }
