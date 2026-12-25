@@ -250,6 +250,10 @@ Verdicts:
   Wet: proved -> does not follow, because of Rain
 ```
 
+A change in confidence, a conditional proof or a contradiction warning
+can change the displayed verdict even when both versions say `proved`.
+Canon tries undoing up to 24 changed lines per verdict.
+
 The exit status is 0 when no verdict moved, 1 when one did, and 2 when a
 file cannot be read.
 

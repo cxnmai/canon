@@ -512,3 +512,28 @@ fn weighed_goals_keep_the_sources_and_conflicts_of_deductive_steps() {
   assert!(award.contains("premises A and B contradict each other"), "{out}");
   assert!(award.contains("Not in the source: B."), "{out}");
 }
+
+#[test]
+fn diff_tracks_changed_conditions_and_confidence_through_earlier_claims() {
+  let old = "p: it rains\nq: it is wet\nprem Weather: p\nprem Link: p => q\n\
+    clm Wet from Weather, Link: q\nclm Risk from Wet: q\n";
+  for (new, expected) in [
+    (
+      old.replace("Weather, Link", "Link"),
+      "Risk: proved -> proved, if Wet holds, because of Wet",
+    ),
+    (
+      old.replace("Weather:", "Weather (65%):"),
+      "Risk: proved -> proved, at least 65% sure, because of Weather",
+    ),
+  ] {
+    let version = |src| diff::Version {
+      path: "f.cn",
+      src,
+      dir: std::path::Path::new("."),
+    };
+    let mut out = String::new();
+    assert!(diff::diff(&version(old), &version(&new), crate::style::Style::default(), &mut out).unwrap());
+    assert!(out.contains(expected), "{out}");
+  }
+}

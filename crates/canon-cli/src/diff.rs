@@ -19,7 +19,6 @@ struct Line {
   /// What it says, whatever its layout and comments.
   said: String,
   text: String,
-  goal: bool,
 }
 
 /// One version of the argument.
@@ -85,7 +84,6 @@ fn lines(src: &str) -> Result<Vec<Line>, String> {
           key: key(s, &mut seen),
           said: words(&format!("{s:?}")),
           text: own.join("\n"),
-          goal: matches!(s, Stmt::Goal { .. }),
         }
       })
       .collect(),
@@ -93,14 +91,14 @@ fn lines(src: &str) -> Result<Vec<Line>, String> {
 }
 
 /// Each row's name, verdict and goal.
-type Verdicts = Vec<(String, &'static str, String)>;
+type Verdicts = Vec<(String, String, String)>;
 
 fn verdicts(src: &str, dir: &Path, only: Option<&str>) -> Result<Verdicts, String> {
   let mut f = load_in(src, dir, &[])?;
   Ok(
     rows(&mut f, Flags::default(), only)?
       .into_iter()
-      .map(|(_, r)| (r.head, r.verdict, r.label))
+      .map(|(_, r)| (r.head, format!("{}{}", r.verdict, r.sure), r.label))
       .collect(),
   )
 }
@@ -191,16 +189,14 @@ pub fn diff(old: &Version, new: &Version, st: Style, out: &mut String) -> Result
             Change::Added(j) | Change::Changed(_, j) => &b[*j],
             Change::Removed(i) => &a[*i],
           };
-          // Another goal decides nothing; and a line others need cannot be undone.
-          if line.goal && line.key != format!("goal {label}") {
-            continue;
-          }
+          // An earlier goal may itself be a premise of this one via `from`.
           let back = verdicts(&undone(&a, &b, c), new.dir, Some(label)).unwrap_or_default();
           if back.iter().any(|(h, v, _)| h == head && v == before) {
             causes.push(st.paint(name(line), Paint::Label));
           }
         }
         let why = match causes.as_slice() {
+          [] if changes.len() > MAX_TRIED => format!("; none of the first {MAX_TRIED} changes tried brings it back"),
           [] => "; undoing no single change brings it back".to_string(),
           [one] => format!(", because of {one}"),
           several => format!("; undoing any one of {} brings it back", crate::say::and_list(several)),
