@@ -486,6 +486,13 @@ impl Loaded {
     let mut split: Vec<(String, Vec<String>)> = Vec::new();
     // Per instance label: what each variable of the rule stands for there.
     let mut stands: Vec<(String, Vec<(String, Term)>)> = Vec::new();
+    // The things premises speak of without naming them.
+    let mut spoken: Vec<(&str, Vec<Word>, Term)> = Vec::new();
+    for it in th.items.iter().filter(|i| i.kind == Kind::Premise) {
+      if let Some((things, body)) = unnamed(&it.label, &it.statement)? {
+        spoken.push((&it.label, things.into_iter().map(|(w, _)| w).collect(), body));
+      }
+    }
     for it in &th.items {
       let named: Vec<&Vec<String>> = th
         .exceptions
@@ -524,6 +531,7 @@ impl Loaded {
             self
               .words
               .iter()
+              .chain(spoken.iter().flat_map(|(_, things, _)| things))
               .filter(|w| w.ty == *ty)
               .map(move |w| t.iter().copied().chain([w]).collect())
           })
@@ -595,6 +603,20 @@ impl Loaded {
         labels.push(it.label.clone());
       }
       split.push((it.label.clone(), labels));
+    }
+    // A rule applied to such a thing needs the premise to be about it.
+    let applied_to = |w: &Word| {
+      stands.iter().any(|(_, c)| {
+        c.iter()
+          .any(|(_, t)| matches!(t.view(), View::Free(n, _) if **n == *w.name))
+      })
+    };
+    for (label, things, body) in &spoken {
+      if things.iter().any(applied_to)
+        && let Some(it) = out.items.iter_mut().find(|i| i.label == *label)
+      {
+        it.statement = body.clone();
+      }
     }
     let of = |label: &str| -> Vec<String> {
       split
@@ -1043,6 +1065,40 @@ pub(crate) fn peel(t: &Term) -> Result<(Vec<(String, Term)>, Term), String> {
     body = inner;
   }
   Ok((chain, body))
+}
+
+/// The things a premise `some x. φ` says there are, each with a name of its
+/// own (`x·S` for premise `S`), what each is called in English, and `φ` of
+/// them; `None` for any other statement.
+fn unnamed(label: &str, statement: &Term) -> Result<Option<(Vec<(Word, String)>, Term)>, String> {
+  let e = |x: canon_kernel::KernelError| format!("{x:?}");
+  let mut things = Vec::new();
+  let mut body = statement.clone();
+  while let Some((k, lam)) = body.dest_comb()
+    && matches!(k.view(), View::Const(c, _) if &**c == "exists")
+    && let View::Abs(hint, ty) = lam.view()
+    && let canon_kernel::TypeKind::Var(sort) = ty.kind()
+  {
+    let name = format!("{hint}·{label}");
+    let called = format!("the {sort} {label} speaks of");
+    let (_, inner) = lam.dest_abs(&name).expect("an abstraction").map_err(e)?;
+    let word = Word {
+      line: 0,
+      name,
+      ty: ty.clone(),
+      shared: true,
+    };
+    things.push((word, hint.to_string(), called));
+    body = inner;
+  }
+  let several = things.len() > 1;
+  Ok((!things.is_empty()).then(|| {
+    let things = things
+      .into_iter()
+      .map(|(w, hint, called)| (w, if several { format!("{called} as {hint}") } else { called }))
+      .collect();
+    (things, body)
+  }))
 }
 
 /// An exception of a definition with gaps, for every rule that uses it.
@@ -2092,6 +2148,17 @@ pub fn load_in(src: &str, dir: &Path, open: &[PathBuf]) -> Result<Loaded, String
   }
   if let Some(cases) = cases {
     entries.insert(0, cases);
+  }
+  if !glosses.0.is_empty() {
+    for e in &entries {
+      if let Kindof::Premise { label, statement, .. } = &e.kind
+        && let Some((things, _)) = unnamed(label, statement)?
+      {
+        glosses
+          .0
+          .extend(things.into_iter().map(|(w, g)| (w.name, g)));
+      }
+    }
   }
   Ok(Loaded {
     l,

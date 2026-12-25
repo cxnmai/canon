@@ -250,6 +250,27 @@ reason to believe the eye was designed, but nothing shows it was not.
 `rfte` is met by `rejected`, `unsupported`, `refuted` and `does not follow`,
 so the file meets its expectations.
 
+A premise can say there is a thing without naming it. The rule is weighed
+for that thing too, which Canon calls after the premise:
+
+```cn
+'bird pingu: Pingu
+'bird -> bool young: is young
+'bird -> bool flies: flies
+rule Fly: every x : 'bird. flies x
+prem Pingu: not flies pingu
+prem Other: some x. young x
+clm Some: some x. young x and flies x
+```
+
+```output check --why
+Some  accepted  Some bird that is young flies.
+  Accepted: 1 line of support stands.
+  Not used: Pingu.
+
+example.cn: all expectations met.
+```
+
 ## Kinds of argument
 
 Arguments of one kind are open to the same questions: is the expert biased,
@@ -314,8 +335,8 @@ A preference or an `unl` comes along with the lines it is about.
 
 ## Limits
 
-- A rule over everything reaches only the things the file names. A
-  universe with more things than it names is not weighed.
+- A rule over everything reaches only the things the file names or says
+  there are. A universe with more things than that is not weighed.
 - Weighing ignores confidences (`canon docs confidence`): a premise is an
   argument, however sure you are of it.
 - Readings combine as in deduction: a weighed goal is checked under every

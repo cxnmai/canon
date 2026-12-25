@@ -304,34 +304,38 @@ A goal is checked under every combination of readings of the premises above
 it. More than 16 combinations is an error that asks you to pick readings on
 the goal: `qstn Q [A0, A1, A2]: ...` (`canon docs readings`).
 
-### Exceptions with a variable reach only named things
+### Rules reach only the things the file speaks of
 
-`unl Fly: penguin p` defeats the rule for each thing the file names. A thing
-no word names is out of reach, so a rule with such an exception supports
-nothing about it:
+A rule that can be defeated is weighed for each thing the file names, and
+for a thing a premise says there is (`some p. ...`). One it only counts, or
+mentions inside a larger statement, is out of reach:
 
 ```cn
+'person ann: Ann
 'person -> bool bird: is a bird
 'person -> bool penguin: is a penguin
 'person -> bool flies: flies
 rule Fly: every p. bird p => flies p
 unl Fly: penguin p
-prem B: some p. bird p and not penguin p
+prem Ann: bird ann and penguin ann
+prem Others: count p. (bird p and not penguin p) >= 2
 qstn Q: some p. flies p
 ```
 
 ```output check --why instances.cn
 Q  unsupported  Some person flies.
-  Unsupported: nothing stated supports it; its opposite is not accepted either.
+  Unsupported: every line of support is taken out; its opposite is not accepted either.
+  Lines of support: via Fly, for Ann: taken out by the exception to Fly, for Ann (Ann is a penguin).
+  Not used: Others.
 
-1 warning: run `canon lint instances.cn`.
 instances.cn: all expectations met.
 ```
 
-Name the thing the premise is about (`'person ann: Ann`, `bird ann`). The
-same goes for a rule that other statements contradict for some thing. Such a
-rule is weighed for at most 64 things (or pairs of things); with more, it is
-weighed as a whole, and one counterexample defeats it for all.
+Name the thing the premise is about, or say that there is one (`some p.
+bird p and not penguin p`). The same goes for a rule that other statements
+contradict for some thing. Such a rule is weighed for at most 64 things (or
+pairs of things); with more, it is weighed as a whole, and one
+counterexample defeats it for all.
 
 ### Confidence and weighed goals
 

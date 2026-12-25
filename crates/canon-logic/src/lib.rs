@@ -39,6 +39,7 @@ pub use deontic::Deontic;
 pub use finite::EnumType;
 pub use num::Nums;
 pub use rewrite::{Rule, term_cmp};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +66,9 @@ impl From<ParseError> for LogicError {
 
 type R<T> = Result<T, LogicError>;
 
+/// Premises, and the proof found from them if there is one.
+type Answer = (Vec<Term>, Option<Thm>);
+
 /// The bool theory: a kernel theory plus core notation and the definitional theorems.
 pub struct Logic {
   pub thy: Theory,
@@ -83,6 +87,9 @@ pub struct Logic {
   deontic: Option<Box<Deontic>>,
   /// Cells and their weights, once a file uses chances.
   chances: Option<Box<Chances>>,
+  /// What `prove_again` found: by goal, the premises and the proof.
+  proved: RefCell<BTreeMap<Term, Vec<Answer>>>,
+  numeric: RefCell<arith::Numeric>,
 }
 
 /// (constant, definiens, notation to register after defining it)
@@ -151,6 +158,8 @@ impl Logic {
       nums: None,
       deontic: None,
       chances: None,
+      proved: RefCell::default(),
+      numeric: RefCell::default(),
     };
     for (name, rhs, op) in DEFS {
       let rhs = parse_term(rhs, &l.thy, &l.nota)?;

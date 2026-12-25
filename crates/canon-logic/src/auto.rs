@@ -271,6 +271,25 @@ impl Logic {
     self.search(premises, goal)
   }
 
+  /// `prove`, for questions asked many times over: the answer is remembered.
+  /// Only the very same question counts. A proof found from other premises
+  /// would do too, but it may use more of them than this search would.
+  pub fn prove_again(&self, premises: &[Term], goal: &Term) -> R<Option<Thm>> {
+    if let Some(known) = self.proved.borrow().get(goal)
+      && let Some((_, th)) = known.iter().find(|(ps, _)| premises == ps)
+    {
+      return Ok(th.clone());
+    }
+    let th = self.prove(premises, goal)?;
+    self
+      .proved
+      .borrow_mut()
+      .entry(goal.clone())
+      .or_default()
+      .push((premises.to_vec(), th.clone()));
+    Ok(th)
+  }
+
   /// The logical search: the direct one, then the deeper one.
   pub(crate) fn search(&self, premises: &[Term], goal: &Term) -> R<Option<Thm>> {
     if let Some(th) = self.prove_logic(premises, goal)? {

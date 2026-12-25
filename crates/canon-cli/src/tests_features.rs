@@ -386,3 +386,21 @@ fn a_sampled_number_statement_is_checked_exactly() {
   let (ok, out) = run(src, true);
   assert!(ok && !out.contains("does not follow"), "{out}");
 }
+
+const BIRDS: &str = "'bird pingu: Pingu\n'bird -> bool flies: flies\n'bird -> bool bird: is a bird\n\
+  rule Fly: every x. bird x => flies x\nprem P: not flies pingu\nprem B: bird pingu\n";
+
+#[test]
+fn a_rule_applies_to_a_thing_a_premise_does_not_name() {
+  let (ok, out) = run(
+    &format!("{BIRDS}prem Some: some x. bird x and not (x = pingu)\nclm C: some x. flies x\nrfte All: every x. flies x\n"),
+    true,
+  );
+  assert!(ok, "{out}");
+  assert!(out.contains("via Fly, for the bird Some speaks of: stands"), "{out}");
+  // Nothing says there is another bird, or the other thing is no bird.
+  for other in ["", "prem Some: some x. not bird x\n"] {
+    let (ok, out) = run(&format!("{BIRDS}{other}rfte C: some x. flies x\n"), true);
+    assert!(ok, "{other}: {out}");
+  }
+}
