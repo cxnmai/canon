@@ -88,6 +88,12 @@ pub fn model(f: &Loaded, c: &Certificate, claim: &Term) -> Option<Vec<String>> {
     let View::Free(name, _) = p.view() else {
       return None;
     };
+    // The order of times is a word no line declares.
+    if **name == *canon_syntax::BEFORE {
+      let time = Type::var(canon_syntax::TIME);
+      let ty = Type::fun(time.clone(), Type::fun(time, Type::bool()).ok()?).ok()?;
+      return Term::free(canon_syntax::BEFORE, ty).ok();
+    }
     let w = f.words.iter().find(|w| *w.name == **name)?;
     Term::free(&w.name, w.ty.clone()).ok()
   };
@@ -325,6 +331,31 @@ pub fn model(f: &Loaded, c: &Certificate, claim: &Term) -> Option<Vec<String>> {
         .collect()
     };
     for r in relations.iter().filter(keep) {
+      // Three times or more are told once, in their order.
+      let time = Type::var(canon_syntax::TIME);
+      let mut times: Vec<&(Term, Term)> = things.iter().filter(|(_, w)| *w.ty() == time).collect();
+      if matches!(r.word.view(), View::Free(n, _) if **n == *canon_syntax::BEFORE) && times.len() > 2 && !f.glosses.0.is_empty() {
+        let mut earlier = Vec::new();
+        for (e, _) in &times {
+          let mut k = 0;
+          for (o, _) in &times {
+            k += usize::from(r.holds(l, &[o, e], at)?);
+          }
+          earlier.push(k);
+        }
+        let mut order: Vec<usize> = (0..times.len()).collect();
+        order.sort_by_key(|&i| earlier[i]);
+        times = order.into_iter().map(|i| times[i]).collect();
+        let names: Vec<String> = times
+          .iter()
+          .map(|(_, w)| match w.view() {
+            View::Free(n, _) => g.0.get(&**n).cloned().unwrap_or_else(|| n.to_string()),
+            _ => String::new(),
+          })
+          .collect();
+        out.push(format!("In order of time: {}.", names.join(", ")));
+        continue;
+      }
       for (row, fact) in tuples(r) {
         if r.holds(l, &row, at)? {
           out.push(speak(&fact));
@@ -430,12 +461,15 @@ pub fn model(f: &Loaded, c: &Certificate, claim: &Term) -> Option<Vec<String>> {
     let actual_facts = facts(ats[0], true)?;
     let mut differs = false;
     for (k, v) in ideals.iter().enumerate() {
+      let there = facts(Some(v), true)?;
+      if there.is_empty() {
+        continue;
+      }
       out.push(if ideals.len() == 1 {
         "In a situation where every duty is met:".to_string()
       } else {
         format!("In situation #{} where every duty is met:", k + 1)
       });
-      let there = facts(Some(v), true)?;
       differs |= there.iter().any(|s| !actual_facts.contains(s));
       out.extend(there.into_iter().map(|s| format!("  {s}")));
     }

@@ -24,23 +24,11 @@ There is no `--json`. Editors, and programs that write `.cn` files and act on th
 
 *Default:* one object per goal with the verdict, premises used and counterexample; marked unstable while Canon is in early development.
 
-### 13. Shared vocabularies
-
-No file can use another's words. A `use words.cn` line would let several arguments about one text, or several versions of one argument, share meanings.
-
-*Default:* words and definitions only, not premises; a name declared twice is an error.
-
 ### 14. Comparing two versions
 
 When an argument is revised, the question is what changed: which verdicts moved, and because of which line. `canon diff old.cn new.cn` could answer it from what `check` already computes.
 
 *Default:* match lines by label, and report the rest as added or removed.
-
-### 16. Subtraction
-
-The error now shows how to rewrite `a - b = c`, but `a - b` itself is not accepted.
-
-*Default:* allowed only where the premises give `b <= a`; an error otherwise, so numbers stay whole and nothing is silently cut off at 0.
 
 ### 17. Things without names
 
@@ -48,29 +36,17 @@ A rule nothing contradicts supports claims about things the file does not name. 
 
 *Default:* one name for each `some` premise, shown as "something that is a bird".
 
-### 18. Argument schemes
-
-Expert opinion, analogy, precedent and cause from correlation come with well-known critical questions. A library of schemes that expands to a `rule` and its `unl` lines would save the user from remembering them.
-
-*Default:* templates that expand to a `rule` and its `unl` lines, with a few standard ones built in and the same form open to users.
-
-### 19. An ordered type of times
-
-"Before", "after", "until" and "since" have to be spelled out with a type of times and an order relation. A built-in type with its laws would help causal and historical arguments.
-
-*Default:* times in a line (of any two different times, one is earlier), with nothing assumed about a first, a last or gaps.
-
 ### 20. Speed of weighed goals
 
 A weighed goal calls the prover many times. With duties and numbers in one file, one goal can take several seconds. Trying cheap checks first (do the premises even mention the words of the claim?) and keeping proofs between goals would help most.
 
 *Default:* same verdicts, fewer prover calls.
 
-### 21. Larger and endless situations
+### 21. Endless situations
 
-The model search stops at three things of each type. Two common needs go past it: arguments that count to four, and premises true only in an endless situation ("everyone has a parent, no one is their own ancestor"), where Canon can only say `unknown`. For the first, a larger bound when there are few words. For the second, a check for the usual patterns (an order without an end) with a kernel proof over the numbers.
+Some premises are true only in an endless situation ("everyone has a parent, no one is their own ancestor"), and there Canon can only say `unknown`: the model search looks at a few things. A check for the usual patterns (an order without an end) with a kernel proof over the numbers would settle most of them.
 
-*Default:* keep today's time budget; search further only when there are few words.
+*Default:* only where the ordinary search finds nothing.
 
 ### 22. Quantifying over numbers
 

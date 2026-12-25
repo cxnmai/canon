@@ -250,6 +250,43 @@ reason to believe the eye was designed, but nothing shows it was not.
 `rfte` is met by `rejected`, `unsupported`, `refuted` and `does not follow`,
 so the file meets its expectations.
 
+## Kinds of argument
+
+Arguments of one kind are open to the same questions: is the expert biased,
+are the two cases really alike? Write the kind once, as a definition with
+gaps (`canon docs define`), and give its exceptions with `unl`. Every rule
+that uses the definition then has them:
+
+```cn
+'person ann: Ann
+'person bo: Bo
+'person -> bool expert: is an expert on the matter
+'person -> bool biased: has a stake in the answer
+safe: the bridge is safe
+annsays: Ann says that the bridge is safe
+bosays: Bo says that the bridge is not safe
+def testimony := \w : 'person. \said : bool. \c : bool. expert w and said => c
+unl testimony: biased w
+prem Both: expert ann and expert bo
+prem Said: annsays and bosays
+prem Stake: biased bo
+rule Ann: testimony ann annsays safe
+rule Bo: testimony bo bosays (not safe)
+clm Safe: safe
+```
+
+```output check --why
+Safe  accepted  The bridge is safe.
+  Accepted: 1 line of support stands. 1 critical question is still open and counts in its favour (`--questions` lists it).
+
+example.cn: all expectations met.
+```
+
+The exception uses the gap's name, `w`, and each rule fills it with its own
+person. The rule can also be about everything: `rule R: every p. testimony p
+(...) (...)`. `canon docs rules --example schemes` prints a file with some
+common kinds, to copy or to `use`.
+
 ## Choosing lines with `from`
 
 `from` limits a weighed goal to the lines it names, objections included, and

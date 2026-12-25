@@ -125,6 +125,7 @@ impl Logic {
     }
     for (sym, c, prec, assoc) in [
       ("+", "num_add", 65, Assoc::Left),
+      ("-", canon_syntax::MINUS, 65, Assoc::Left),
       ("*", "num_mul", 70, Assoc::Left),
       ("<", "num_lt", 40, Assoc::None),
       ("<=", "num_le", 40, Assoc::None),

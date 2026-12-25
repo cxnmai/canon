@@ -139,36 +139,30 @@ not make `a` and `b` exclusive among the cases. State
 
 ## Where the search runs out
 
-### Model search: up to three things per type
+### Model search: three things per type, or a few more
 
 To say that a claim does not follow, Canon looks for a situation where the
-premises hold and the claim fails, with up to 3 things of each type. A
-counterexample found is certified. When none is found, the verdict is
-`unknown`, and the row says what was searched. It means: not proved, and
-nothing refutes it among situations that small. It does not mean the claim
-fails. Here both claims fail only in situations with four people:
+premises hold and the claim fails, with up to 3 things of each type, and up
+to 5 in a file with few words and no numbers. A counterexample found is
+certified. When none is found, the verdict is `unknown`, and the row says
+what was searched. It means: not proved, and nothing refutes it among
+situations that small. It does not mean the claim fails. Here the claim
+fails only where there are endlessly many people, since each has a parent
+and no one is their own ancestor:
 
 ```cn
-'person -> bool a: is a
-'person -> bool b: is b
-'person -> bool c: is c
-'person -> bool d: is d
-prem P1: some p. a p and not b p and not c p and not d p
-prem P2: some p. b p and not a p and not c p and not d p
-prem P3: some p. c p and not a p and not b p and not d p
-prem P4: some p. d p and not a p and not b p and not c p
-qstn Q: not (every p. a p or b p or c p or d p)
-qstn R: some p. a p and b p
+'person -> 'person -> bool above: is an ancestor of
+prem Parent: every p. some q. above q p
+prem Self: every p. not above p p
+prem Chain: every p q r. above p q and above q r => above p r
+qstn Child: every p. some q. above p q
 ```
 
-```output check --why four.cn
-Q  unknown  It is not the case that every person is a, is b, is c, or is d.
-  No proof found, and no counterexample with up to 3 thing(s).
+```output check --why endless.cn
+Child  unknown  For every p, there is some q such that p is an ancestor of q.
+  No proof found, and no counterexample with up to 5 thing(s).
 
-R  unknown  Some person that is a is b.
-  No proof found, and no counterexample with up to 3 thing(s).
-
-four.cn: all expectations met.
+endless.cn: all expectations met.
 ```
 
 Name the things your argument is about, and keep the number of different
@@ -306,7 +300,7 @@ qstn C: believes ann wet
 
 ```output check --why belief.cn
 C  unknown  Ann believes that the ground is wet.
-  No proof found, and no counterexample with up to 3 thing(s).
+  No proof found, and no counterexample with up to 5 thing(s).
 
 1 warning: run `canon lint belief.cn`.
 belief.cn: all expectations met.

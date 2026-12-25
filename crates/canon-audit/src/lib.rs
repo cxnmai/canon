@@ -170,6 +170,29 @@ pub fn countermodel(l: &mut Logic, premises: &[Term], conclusion: &Term, max_dom
   find(l, premises, Some(conclusion), max_domain)
 }
 
+/// The most ground variables (see `MAX_GROUND_VARS`) for a situation past the usual size.
+const MAX_WIDER_VARS: u64 = 3000;
+
+/// `countermodel`, and when a problem has few enough words, on past `most`
+/// things to `further`.
+pub fn countermodel_wider(l: &mut Logic, premises: &[Term], conclusion: &Term, most: usize, further: usize) -> R<Outcome> {
+  let first = countermodel(l, premises, conclusion, most)?;
+  let Outcome::NoModel(s) = &first else {
+    return Ok(first);
+  };
+  if s.up_to < most || s.capped_at.is_some() || s.cannot_search.is_some() || s.numbers_sampled || l.nums().is_some() {
+    return Ok(first);
+  }
+  let mut out = search_from(l, premises, Some(conclusion), most + 1, further, MAX_WIDER_VARS)?;
+  if let Outcome::NoModel(s) = &mut out {
+    // Running out of room past the usual size is no news.
+    s.up_to = s.up_to.max(most);
+    s.capped_at = None;
+    s.cannot_search = None;
+  }
+  Ok(out)
+}
+
 /// For each premise, whether the claim needs it (a certified countermodel without it).
 pub fn necessity(l: &mut Logic, premises: &[Term], conclusion: &Term, max_domain: usize) -> R<Vec<Necessity>> {
   (0..premises.len())
@@ -212,12 +235,16 @@ fn find_within(l: &mut Logic, holds: &[Term], fails: Option<&Term>, max_domain: 
 }
 
 fn search_within(l: &mut Logic, holds: &[Term], fails: Option<&Term>, max_domain: usize, budget: u64) -> R<Outcome> {
+  search_from(l, holds, fails, 1, max_domain, budget)
+}
+
+fn search_from(l: &mut Logic, holds: &[Term], fails: Option<&Term>, least: usize, max_domain: usize, budget: u64) -> R<Outcome> {
   let mut sorts = BTreeSet::new();
   for t in holds.iter().chain(fails) {
     t.tyvars(&mut sorts);
   }
   let sorts: Vec<String> = sorts.iter().map(|s| s.to_string()).collect();
-  let levels: Vec<usize> = if sorts.is_empty() { vec![0] } else { (1..=max_domain).collect() };
+  let levels: Vec<usize> = if sorts.is_empty() { vec![0] } else { (least..=max_domain).collect() };
   let mut searched = Searched {
     up_to: 0,
     capped_at: None,

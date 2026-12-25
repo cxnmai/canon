@@ -10,7 +10,7 @@ use crate::style::{Paint, Style};
 use crate::{MAX_BRIDGES, max_domain};
 use canon_audit::bridges::bridges;
 use canon_audit::readings::variants;
-use canon_audit::{Certificate, Outcome, Premise, Searched, consistency, countermodel, report};
+use canon_audit::{Certificate, Outcome, Premise, Searched, consistency, countermodel, countermodel_wider, report};
 use canon_kernel::{Term, Thm};
 use canon_logic::Logic;
 
@@ -134,6 +134,9 @@ pub fn run(f: &mut Loaded, i: usize, flags: Flags) -> Result<Vec<Row>, String> {
   Ok(rows)
 }
 
+/// How many things of a type to look at when a file has few words.
+const WIDER_DOMAIN: usize = 5;
+
 /// The most names of one type a counterexample is asked to keep apart.
 const MAX_APART: usize = 8;
 
@@ -172,7 +175,9 @@ fn apart(l: &mut Logic, words: &[Word], stated: &[Term], claim: &Term, c: Certif
   if most > MAX_APART {
     return Ok((c, false));
   }
-  let size = max_domain(l).max(most);
+  let size = max_domain(l)
+    .max(most)
+    .max(c.elements.len().min(WIDER_DOMAIN));
   Ok(match countermodel(l, &together, claim, size).map_err(e)? {
     Outcome::Model(better) => (better, false),
     Outcome::NoModel(_) => (c, true),
@@ -198,7 +203,7 @@ fn one(f: &mut Loaded, selected: &[Premise], steps: &[Lemma], claim: &Term, expe
           None => None,
         },
       ),
-      None => match countermodel(l, &stated, claim, max_domain(l)).map_err(e)? {
+      None => match countermodel_wider(l, &stated, claim, max_domain(l), WIDER_DOMAIN).map_err(e)? {
         Outcome::Model(c) => {
           let (c, same) = apart(l, &f.words, &stated, claim, c)?;
           merged = same;

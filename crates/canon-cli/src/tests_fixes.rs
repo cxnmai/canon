@@ -33,13 +33,13 @@ fn a_mistyped_formula_gets_a_plain_explanation() {
     ("ann rain", "`ann` is a 'person, so it takes no argument"),
     ("ann and rain", "`and` is for statements, but `ann` is a 'person"),
     ("ann = rain", "`=` joins two of the same kind"),
-    ("rain < 3", "`<` is for numbers, but `rain` is a statement"),
+    ("rain < 3", "`<` is for two numbers or two times, but `rain` is a statement"),
     ("tall", "it still needs an argument"),
     ("tal ann", "did you mean tall?"),
     ("rain iff rain", "write `a = b`"),
     ("rain -> rain", "write `=>`"),
     ("forall x. tall x", "write `every x. …`"),
-    ("age ann - 3 < 4", "there is no subtraction"),
+    ("age ann - 3 < 4", "takes away more than there may be"),
   ] {
     let out = error(formula);
     assert!(out.contains("line 6: ") && out.contains(want), "{formula}: {out}");

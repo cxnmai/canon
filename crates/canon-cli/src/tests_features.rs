@@ -138,3 +138,133 @@ fn lint_says_what_a_word_about_statements_cannot_tell_apart() {
     "{found:?}"
   );
 }
+
+/// A folder of its own holding `files`.
+fn folder(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+  let dir = std::env::temp_dir().join(format!("canon-{}-{name}", std::process::id()));
+  std::fs::create_dir_all(&dir).unwrap();
+  for (file, text) in files {
+    std::fs::write(dir.join(file), text).unwrap();
+  }
+  dir
+}
+
+const WORDS: &str = "'person ann: Ann\n'person bo: Bo\n'person -> bool citizen: is a citizen\n'person -> bool resident: lives here\n\
+  def local := \\p : 'person. citizen p and resident p\nprem P: citizen bo\n";
+
+#[test]
+fn use_takes_words_and_definitions_but_no_premises() {
+  let dir = folder("use", &[("words.cn", WORDS), ("mid.cn", "use words.cn\nrain: it rains\n")]);
+  let run = |src: &str| {
+    let mut f = crate::load::load_in(src, &dir, &[]).unwrap_or_else(|e| panic!("{e}"));
+    let mut out = String::new();
+    let ok = check(&mut f, Flags::default(), &mut out).unwrap();
+    assert!(ok, "{out}");
+    lint::lint(&mut f).unwrap()
+  };
+  let found = run("use words.cn\nprem L: local ann\nclm C: citizen ann\nrfte B: citizen bo\n");
+  assert!(!found.iter().any(|w| w.contains("never used")), "{found:?}");
+  // The same file by two routes is the same words.
+  run("use mid.cn\nuse words.cn\nprem L: local ann\nclm C: citizen ann\n");
+  let found = run("use words.cn: ann, bo, citizen\nprem L: citizen ann\nclm C: citizen ann\n");
+  assert!(found.iter().any(|w| w.contains("`bo` is never used")), "{found:?}");
+  std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn use_says_what_is_wrong() {
+  let dir = folder(
+    "use-errors",
+    &[
+      ("words.cn", WORDS),
+      ("loop.cn", "use loop.cn\n"),
+      ("bad.cn", "rain: it rains\nprem P: rian\n"),
+    ],
+  );
+  let error = |src: &str| {
+    crate::load::load_in(src, &dir, &[])
+      .err()
+      .expect("an error")
+  };
+  for (src, said) in [
+    ("use words.cn: nope\n", "declares no word `nope`"),
+    (
+      "use words.cn: local\n",
+      "list what it needs too: `use words.cn: local, citizen, resident`",
+    ),
+    ("'person ann: Ann\nuse words.cn\n", "already declared above"),
+    ("use words.cn\n'person ann: Ann\n", "line 1 takes it from words.cn"),
+    ("use loop.cn\n", "uses this file"),
+    ("use bad.cn\n", "in bad.cn, line 2: unknown name rian"),
+    ("use none.cn\n", "cannot read none.cn"),
+    ("use words\n", "expected `use words.cn`"),
+  ] {
+    let e = error(src);
+    assert!(e.contains(said), "{src}: {e}");
+  }
+  std::fs::remove_dir_all(&dir).unwrap();
+}
+
+const EXPERT: &str = "'person ann: Ann\n'person bo: Bo\n'person -> bool expert: is an expert\n'person -> bool biased: is biased\n\
+  safe: it is safe\ndef says := \\w : 'person. \\c : bool. expert w => c\nprem E: expert ann and expert bo\nprem B: biased bo\n";
+
+#[test]
+fn a_rule_has_the_exceptions_of_the_definition_it_uses() {
+  let goals = "rule A: says ann safe\nclm S: safe\n";
+  let (ok, out) = run(&format!("{EXPERT}unl says: biased w\n{goals}"), true);
+  assert!(ok, "{out}");
+  assert!(out.contains("1 critical question"), "{out}");
+  let (ok, out) = run(&format!("{EXPERT}unl says: biased w\nrule R: says bo safe\nrfte S: safe\n"), false);
+  assert!(ok, "{out}");
+  // Written after the rule, it holds from there on.
+  let (ok, out) = run(
+    &format!("{EXPERT}rule R: says bo safe\nclm S: safe\nunl says: biased w\nrfte T: safe\n"),
+    false,
+  );
+  assert!(ok, "{out}");
+}
+
+#[test]
+fn a_rule_about_everything_fills_a_definition_too() {
+  let src = format!(
+    "{EXPERT}'person -> bool right: is right\nunl says: biased w\nrule R: every x. says x (right x)\nclm Ann: right ann\nrfte Bo: right bo\n"
+  );
+  let (ok, out) = run(&src, false);
+  assert!(ok, "{out}");
+  assert!(error("unl says: rain\n").contains("no definition `says`"));
+}
+
+#[test]
+fn times_are_in_a_line_and_nothing_more() {
+  let times = "time a: the plot\ntime b: the coup\ntime c: the trial\n";
+  let src = format!(
+    "{times}prem A: a < b\nprem B: b < c\nclm C: a < c\nclm D: not (c <= a)\nclm E: every t : time. t < a => t < c\n\
+     rfte First: every t : time. a <= t\nrfte Between: some t : time. a < t and t < b\n"
+  );
+  let (ok, out) = run(&src, false);
+  assert!(ok, "{out}");
+  let (_, out) = run(&format!("{times}prem A: a < b\nqstn C: a < c\n"), true);
+  assert!(out.contains("In order of time: "), "{out}");
+  assert!(error(&format!("{times}num n: n\nprem A: a < n\n")).contains("two numbers or two times"));
+  // The order is no fact that a duty could change.
+  let (ok, out) = run(&format!("{times}prem A: a < b\nclm C: ought (a < b)\n"), false);
+  assert!(ok, "{out}");
+}
+
+const BUDGET: &str = "num b: the budget\nnum s: the spending\n";
+
+#[test]
+fn subtraction_needs_the_smaller_number_to_be_smaller() {
+  let src = format!(
+    "{BUDGET}prem W: s <= b\nprem B: b = 100\nprem L: b - s >= 40\nclm M: s <= 60\nclm T: 2 * (b - s) >= 80\n\
+     rfte Z: b - s = 30\nclm S: b - (b - s) = s\n"
+  );
+  let (ok, out) = run(&src, false);
+  assert!(ok, "{out}");
+  assert!(error(&format!("{BUDGET}prem L: b - s >= 40\n")).contains("`s <= b`"));
+  // A condition of the line itself counts.
+  load(&format!("{BUDGET}prem L: s <= b => b - s >= 40\n")).unwrap();
+  load(&format!("{BUDGET}prem L: s <= b and b - s >= 40\n")).unwrap();
+  assert!(error(&format!("{BUDGET}prem L: s <= b or b - s >= 40\n")).contains("`s <= b`"));
+  assert!(error(&format!("{BUDGET}prem W: s <= b\nprem L: ought (b - s >= 40)\n")).contains("a duty"));
+}

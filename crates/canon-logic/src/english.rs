@@ -643,6 +643,7 @@ fn plural_vp(vp: &str) -> String {
 fn type_word(ty: &Type) -> String {
   match ty.kind() {
     TypeKind::Var(n) => {
+      let n = n.trim_end_matches('·');
       let n = n.trim_start_matches('\'');
       if n.chars().count() >= 2 && n.chars().all(char::is_alphabetic) {
         return n.to_string();

@@ -679,7 +679,7 @@ fn unused_words(f: &Loaded, out: &mut Vec<String>) {
     a.free_vars(&mut used);
   }
   for w in &f.words {
-    if !used.iter().any(|(n, _)| **n == w.name) {
+    if !w.shared && !used.iter().any(|(n, _)| **n == w.name) {
       out.push(format!("line {}: the word `{}` is never used.", w.line, w.name));
     }
   }

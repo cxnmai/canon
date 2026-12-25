@@ -11,9 +11,11 @@ mod fallacy;
 mod help;
 mod lint;
 mod load;
+mod minus;
 mod pivots;
 mod read;
 mod say;
+mod shared;
 mod style;
 mod syntax;
 mod weighed;
@@ -75,6 +77,14 @@ pub struct Run {
   pub stderr: String,
 }
 
+/// The folder `use` looks in: the one the file is in.
+fn folder(path: &str) -> &std::path::Path {
+  std::path::Path::new(path)
+    .parent()
+    .filter(|p| !p.as_os_str().is_empty())
+    .unwrap_or(std::path::Path::new("."))
+}
+
 /// Run `cmd` on the source `src` of the file `path`, coloured by `style`.
 pub fn run(cmd: Command, path: &str, src: &str, style: Style) -> Run {
   let mut stdout = String::new();
@@ -83,7 +93,7 @@ pub fn run(cmd: Command, path: &str, src: &str, style: Style) -> Run {
     stdout,
     stderr: format!("{}: {e}\n", style.paint(path, Paint::Dim)),
   };
-  let mut f = match load::load(src) {
+  let mut f = match load::load_in(src, folder(path), &[]) {
     Ok(f) => f,
     Err(e) => return fail(stdout, e),
   };

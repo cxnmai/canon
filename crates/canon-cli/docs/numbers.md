@@ -20,9 +20,8 @@ prem Before: review + 2 <= deadline
 clm ReviewBy: review <= 2032
 ```
 
-The operations are `+` and `*`, and the comparisons are `=`, `<`, `<=`, `>`
-and `>=`. There is no subtraction: write `review + 2 <= deadline`, not
-`deadline - review >= 2`. Numbers compare as numbers: `<=` is "at most", `>`
+The operations are `+`, `*` and `-`, and the comparisons are `=`, `<`, `<=`,
+`>` and `>=`. Numbers compare as numbers: `<=` is "at most", `>`
 is "more than".
 
 ```output check example.cn
@@ -31,6 +30,44 @@ Early     refuted  The deadline year is less than 2034.
 ReviewBy  proved   The review year is at most 2032.
 example.cn: all expectations met.
 ```
+
+## Subtraction
+
+No number is below 0, so `a - b` says something only when `b` is at most
+`a`. The premises above have to give that, or the line is an error:
+
+```cn
+num budget: the budget
+num spent: the spending
+prem Within: spent <= budget
+prem Left: budget - spent >= 40
+prem Budget: budget = 100
+clm Most: spent <= 60
+```
+
+```output read
+line 3  prem Within  The spending is at most the budget.
+line 4  prem Left    40 plus the spending is at most the budget.
+line 5  prem Budget  The budget is 100.
+line 6  clm Most     The spending is at most 60.
+```
+
+`read` shows how Canon takes it: what is taken away is added to the other
+side. A condition that comes first on the same line counts too: `every p.
+age p >= 18 => age p - 18 <= 5`.
+
+```cn error
+num budget: the budget
+num spent: the spending
+prem Left: budget - spent >= 40
+```
+
+```output read
+example.cn: line 3: premise `Left` takes away more than there may be: `-` needs `spent <= budget` here, and the premises above do not give it; state it, like `prem Enough: spent <= budget`
+```
+
+`-` goes in a comparison in a premise, a rule or a goal. It cannot stand in a
+definition, a duty, a chance or a count.
 
 ## Values from premises
 
@@ -173,7 +210,7 @@ about things (`age dana`). It is checked, not just found.
 
 ## See also
 
-- `canon docs words`: declaring `num` words
+- `canon docs words`: declaring `num` words, and `time`
 - `canon docs formulas`: `+`, `*` and the comparisons
 - `canon docs chances`: probabilities are numbers too
 - `canon docs trust`: what a proof guarantees

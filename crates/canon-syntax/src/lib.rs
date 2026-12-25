@@ -51,6 +51,17 @@ pub enum Assoc {
 /// followed by the number.
 pub const DISTINCT: &str = "distinct·";
 
+/// The kind of thing written `time`, whose things are ordered by `<`.
+pub const TIME: &str = "time·";
+
+/// The word behind `t < u` between two times: a free variable, so what holds
+/// of it is what a premise says.
+pub const BEFORE: &str = "before·";
+
+/// The word behind `a - b`. It only marks the place: whoever reads the
+/// formula turns it into a sum on the other side.
+pub const MINUS: &str = "minus·";
+
 /// Operator syntax for constants.
 #[derive(Clone, Debug)]
 pub struct Notation {

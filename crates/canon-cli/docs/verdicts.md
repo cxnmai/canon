@@ -80,7 +80,7 @@ qstn Children: every p. some q. parent p q
 
 ```output check --why
 Children  unknown  For every p, there is some q such that p is a parent of q.
-  No proof found, and no counterexample with up to 3 thing(s).
+  No proof found, and no counterexample with up to 5 thing(s).
 
 example.cn: all expectations met.
 ```

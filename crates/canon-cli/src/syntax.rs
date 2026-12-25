@@ -44,6 +44,11 @@ pub enum Stmt {
     reading: Option<String>,
     body: String,
   },
+  /// `use words.cn` or `use words.cn: a, b`: another file's words.
+  Use {
+    path: String,
+    only: Option<Vec<String>>,
+  },
   /// `unl R: E`: an exception (undercutter) to rule `R`.
   Unless {
     rule: String,
@@ -57,7 +62,7 @@ pub enum Stmt {
 }
 
 /// Statement keywords.
-const KEYWORDS: [&str; 9] = ["def", "prem", "clm", "rfte", "qstn", "rule", "unl", "obj", "pref"];
+const KEYWORDS: [&str; 10] = ["use", "def", "prem", "clm", "rfte", "qstn", "rule", "unl", "obj", "pref"];
 
 /// A word's name: one identifier starting with a lowercase letter, not a
 /// keyword (labels start with a capital letter, so `Rule: ...` with a
@@ -136,6 +141,7 @@ fn starts_statement(line: &str) -> Option<&str> {
   let labelled = match kw {
     "def" => rest.contains(":="),
     "pref" => rest.contains(" over "),
+    "use" => rest.contains(".cn"),
     _ => rest.trim_start().starts_with(|c: char| c.is_uppercase()) && rest.contains(':'),
   };
   (KEYWORDS.contains(&kw) && labelled).then_some(kw)
@@ -270,6 +276,30 @@ pub fn statements(src: &str) -> Result<Vec<(usize, Stmt)>, String> {
           let (rule, body) = labelled(rest)?;
           Stmt::Unless { rule, body }
         },
+        "use" => {
+          let (path, only) = match rest.split_once(':') {
+            Some((p, names)) => (
+              p.trim(),
+              Some(
+                names
+                  .split(',')
+                  .map(|w| w.trim().to_string())
+                  .collect::<Vec<_>>(),
+              ),
+            ),
+            None => (rest.trim(), None),
+          };
+          let names = only
+            .as_ref()
+            .is_none_or(|o| o.iter().all(|w| is_word_name(w)));
+          if !path.ends_with(".cn") || path.contains(|c: char| c.is_whitespace() || c == '"') || !names {
+            return Err(format!("line {n}: expected `use words.cn`, or `use words.cn: citizen, voter`"));
+          }
+          Stmt::Use {
+            path: path.to_string(),
+            only,
+          }
+        },
         "pref" => {
           let (stronger, weaker) = rest
             .split_once(" over ")
@@ -286,15 +316,15 @@ pub fn statements(src: &str) -> Result<Vec<(usize, Stmt)>, String> {
             weaker: weaker.to_string(),
           }
         },
-        // `<type> name[: meaning]`: a type starts with `'`, `(`, `bool` or `num`.
-        _ if s.starts_with('\'') || s.starts_with('(') || kw == "bool" || kw == "num" => {
+        // `<type> name[: meaning]`: a type starts with `'`, `(`, `bool`, `num` or `time`.
+        _ if s.starts_with('\'') || s.starts_with('(') || matches!(kw, "bool" | "num" | "time") => {
           let (head, gloss) = match s.split_once(':') {
             Some((h, g)) => (h.trim(), Some(meaning(g))),
             None => (s.trim(), None),
           };
           let bad = || format!("line {n}: expected `<type> name: meaning`, e.g. `'p -> bool citizen: becomes a citizen`");
           let (ty, name) = head.rsplit_once(char::is_whitespace).ok_or_else(bad)?;
-          if !name.chars().all(|c| c.is_alphanumeric() || c == '_') || name == "bool" || name == "num" || gloss.as_deref() == Some("") {
+          if !name.chars().all(|c| c.is_alphanumeric() || c == '_') || matches!(name, "bool" | "num" | "time") || gloss.as_deref() == Some("") {
             return Err(bad());
           }
           Stmt::Word {

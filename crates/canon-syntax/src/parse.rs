@@ -90,7 +90,7 @@ fn head(t: &Term) -> (Option<String>, usize) {
     n += 1;
   }
   match t.view() {
-    View::Free(w, _) => (Some(w.to_string()), n),
+    View::Free(w, _) if !w.contains('·') => (Some(w.to_string()), n),
     View::Const(w, _) if !w.contains("num_") => (Some(w.to_string()), n),
     _ => (None, n),
   }
@@ -205,7 +205,7 @@ fn lex(src: &str, nota: &Notation) -> Result<Vec<(Tok, usize)>, ParseError> {
         '∃' => "; write `some x. …`",
         '≤' => "; write `<=`",
         '≥' => "; write `>=`",
-        '-' | '−' => "; there is no subtraction: write `a = b + c` for `a - b = c`",
+        '-' | '−' => "; `-` is for numbers: declare one with `num`",
         '/' => "; there is no division: write `a = b * c` for `a / b = c`",
         ',' => "; arguments are written with spaces: `likes ann bo`",
         '[' | '{' => "; group with `(` and `)`",
@@ -391,6 +391,9 @@ impl<'a> Parser<'a> {
   fn ty_app(&mut self) -> R<Type> {
     if let Some(Tok::Ident(op)) = self.peek() {
       let op = op.clone();
+      if op == "time" {
+        return self.ty_atom();
+      }
       let Some(arity) = self.thy.type_arity(&op) else {
         return self.err(format!("unknown type operator {op}"));
       };
@@ -406,6 +409,10 @@ impl<'a> Parser<'a> {
       Some(Tok::TyVar(v)) => {
         self.pos += 1;
         Ok(Type::var(&v))
+      },
+      Some(Tok::Ident(op)) if op == "time" => {
+        self.pos += 1;
+        Ok(Type::var(crate::TIME))
       },
       Some(Tok::Ident(op)) => {
         if self.thy.type_arity(&op) != Some(0) {
@@ -460,6 +467,28 @@ impl<'a> Parser<'a> {
   }
 
   fn apply_notation(&self, c: &str, args: &[Term]) -> R<Term> {
+    // `t < u` between times is a word of its own, and `t <= u` its denial
+    // the other way round, since times are in a line.
+    if let ("num_lt" | "num_le", [a, b]) = (c, args)
+      && *a.ty() == Type::var(crate::TIME)
+      && a.ty() == b.ty()
+    {
+      let (a, b) = if c == "num_lt" { (a, b) } else { (b, a) };
+      let rest = self.kernel(Type::fun(b.ty().clone(), Type::bool()))?;
+      let ty = self.kernel(Type::fun(a.ty().clone(), rest))?;
+      let before = self.kernel(Term::free(crate::BEFORE, ty))?;
+      let t = self.apply(&self.apply(&before, a)?, b)?;
+      return if c == "num_lt" { Ok(t) } else { self.apply_notation("not", &[t]) };
+    }
+    if let (crate::MINUS, [a, b]) = (c, args) {
+      if let Some(odd) = args.iter().find(|t| crate::print_type(t.ty()) != "num") {
+        return self.err(format!("`-` is for numbers, but {}", what(odd)));
+      }
+      let rest = self.kernel(Type::fun(b.ty().clone(), a.ty().clone()))?;
+      let ty = self.kernel(Type::fun(a.ty().clone(), rest))?;
+      let minus = self.kernel(Term::free(crate::MINUS, ty))?;
+      return self.apply(&self.apply(&minus, a)?, b);
+    }
     let Some(generic) = self.thy.const_type(c) else {
       return self.err(format!("notation refers to undeclared constant {c}"));
     };
@@ -484,7 +513,16 @@ impl<'a> Parser<'a> {
     let odd = if matches!(c, "and" | "or" | "imp" | "not") {
       wants(Type::is_bool).map(|a| ("statements", a))
     } else if c.starts_with("num_") {
-      wants(|t| crate::print_type(t) == "num").map(|a| ("numbers", a))
+      wants(|t| crate::print_type(t) == "num").map(|a| {
+        (
+          if matches!(c, "num_lt" | "num_le") {
+            "two numbers or two times"
+          } else {
+            "numbers"
+          },
+          a,
+        )
+      })
     } else {
       None
     };

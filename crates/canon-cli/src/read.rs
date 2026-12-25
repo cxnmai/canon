@@ -1,7 +1,7 @@
 //! `canon read`: what Canon understood. Every statement in English, beside
 //! the source's own words when quoted. Runs no prover.
 
-use crate::load::{CASES, Kindof, Loaded, SERIAL};
+use crate::load::{CASES, Kindof, Loaded, SERIAL, TIMES};
 use crate::say::say;
 use crate::style::{Paint, Style, pad, visible_len};
 use std::fmt::Write;
@@ -86,6 +86,14 @@ pub fn read(f: &Loaded, style: Style, out: &mut String) {
       let quote = style.paint(&format!("\"{s}\""), Paint::Quote);
       writeln!(out, "{:indent$}{} {quote}", "", style.paint("source:", Paint::Dim)).ok();
     }
+  }
+  if f
+    .entries
+    .iter()
+    .any(|e| matches!(&e.kind, Kindof::Premise { label, .. } if label == TIMES))
+  {
+    let s = "built in: times are in a line: of two different times, one is before the other.";
+    writeln!(out, "{}", style.paint(s, Paint::Dim)).ok();
   }
   if f.l.deontic().is_some() {
     let s = format!("built in: prem {SERIAL}: the case's duties can all be met together.");
