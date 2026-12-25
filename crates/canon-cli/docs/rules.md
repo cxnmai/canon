@@ -250,6 +250,31 @@ reason to believe the eye was designed, but nothing shows it was not.
 `rfte` is met by `rejected`, `unsupported`, `refuted` and `does not follow`,
 so the file meets its expectations.
 
+## Choosing lines with `from`
+
+`from` limits a weighed goal to the lines it names, objections included, and
+an earlier `clm` can be one of them (`canon docs goals`):
+
+```cn
+bird: Tweety is a bird
+penguin: Tweety is a penguin
+flies: Tweety flies
+prem Bird: bird
+prem Penguin: penguin
+rule Fly: bird => flies
+rule Swim: penguin => not flies
+qstn All: flies
+clm Only from Bird, Fly: flies
+```
+
+```output check
+All   undecided  Tweety flies.
+Only  accepted   Tweety flies.
+example.cn: all expectations met.
+```
+
+A preference or an `unl` comes along with the lines it is about.
+
 ## Limits
 
 - A rule over everything reaches only the things the file names. A

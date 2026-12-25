@@ -26,7 +26,9 @@ clm Sum: chance (sick) + chance (not sick) = 100%
 line 3  prem Rare  The chance that the patient has the disease is 1%.
                    source: "One person in a hundred has the disease."
 line 5  prem Hit   The chance that the test comes back positive given that the patient has the disease is 99%.
+                   not in the source
 line 6  prem Miss  The chance that the test comes back positive given that the patient does not have the disease is 5%.
+                   not in the source
 line 7  rfte Doom  The chance that the patient has the disease given that the test comes back positive is more than 50%.
 line 8  clm Low    The chance that the patient has the disease given that the test comes back positive is less than 20%.
 line 9  clm Sum    The chance that the patient has the disease plus the chance that the patient does not have the disease is 100%.
@@ -40,6 +42,7 @@ one healthy person in twenty. A positive result sounds alarming, but:
 Doom  refuted  The chance that the patient has the disease given that the test comes back positive is more than 50%.
   This looks like base-rate neglect: the premises give the chance that the test comes back positive given that the patient has the disease, but the claim is about the chance that the patient has the disease given that the test comes back positive, which also depends on the chance that the patient has the disease.
   Its opposite follows from Rare and Miss.
+  Not in the source: Miss.
   For example, with every premise true:
     In about 94.1% of cases, both the patient does not have the disease and it is not the case that the test comes back positive.
     In 4.95% of cases, both the patient does not have the disease and the test comes back positive.
@@ -49,6 +52,7 @@ Doom  refuted  The chance that the patient has the disease given that the test c
 
 Low   proved   The chance that the patient has the disease given that the test comes back positive is less than 20%.
   Follows from Rare and Miss.
+  Not in the source: Miss.
   Not used: Hit.
 
 Sum   proved   The chance that the patient has the disease plus the chance that the patient does not have the disease is 100%.
@@ -277,9 +281,11 @@ clm Permitted: may treat
 ```output check --why
 Follow     proved   It is required that the clinic treats the patient.
   Follows from Rare, Hit, Miss and Rule.
+  Not in the source: Rare, Hit and Miss.
 
 Certain    refuted  The chance that the patient has the disease given that the test comes back positive is more than 50%.
   Its opposite follows from Rare and Miss.
+  Not in the source: Rare and Miss.
   For example, with every premise true:
     The clinic treats the patient.
     In about 94.1% of cases, both the patient does not have the disease and it is not the case that the test comes back positive.
@@ -292,6 +298,7 @@ Certain    refuted  The chance that the patient has the disease given that the t
 
 Permitted  proved   It is permitted that the clinic treats the patient.
   Follows from Rare, Hit, Miss and Rule.
+  Not in the source: Rare, Hit and Miss.
 
 example.cn: all expectations met.
 ```

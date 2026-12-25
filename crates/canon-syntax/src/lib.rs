@@ -47,6 +47,10 @@ pub enum Assoc {
   None,
 }
 
+/// The constants behind `distinct a b …`, one per number of things: this
+/// followed by the number.
+pub const DISTINCT: &str = "distinct·";
+
 /// Operator syntax for constants.
 #[derive(Clone, Debug)]
 pub struct Notation {

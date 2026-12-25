@@ -902,7 +902,16 @@ impl Model<'_> {
     let fails = fails.map(|t| self.instantiate(t)).transpose()?;
     // The grounding does not know user definitions: give it expanded
     // copies. Certification uses the originals (`eval` unfolds definitions).
-    let expanded = |t: &Term| -> R<Term> { Ok(l.expand_but_counts(t)?.concl().dest_eq().expect("equation").1.clone()) };
+    let expanded = |t: &Term| -> R<Term> {
+      Ok(
+        l.expand_but_counts(t)?
+          .concl()
+          .dest_eq()
+          .expect("equation")
+          .1
+          .clone(),
+      )
+    };
     let native_holds: Vec<Term> = holds.iter().map(expanded).collect::<R<_>>()?;
     let native_fails = fails.as_ref().map(expanded).transpose()?;
     let mut vs = BTreeSet::new();

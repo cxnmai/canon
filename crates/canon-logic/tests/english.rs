@@ -11,6 +11,7 @@ fn say(src: &str, glosses: &[(&str, &str)]) -> String {
       .iter()
       .map(|(k, v)| (k.to_string(), v.to_string()))
       .collect(),
+    Default::default(),
   );
   english(&l, &t, &g)
 }

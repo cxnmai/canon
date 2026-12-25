@@ -1,9 +1,9 @@
 //! `canon lint`: problems visible without checking any goal. Each finding is
 //! certified where it claims something about models or proofs.
 
-use crate::max_domain;
 use crate::deductive::reading_name;
 use crate::load::{Kindof, Loaded, SERIAL, binds, is_builtin, peel};
+use crate::max_domain;
 use crate::say::{and_list, say};
 use canon_argue::{Kind, Theory};
 use canon_audit::readings::variants;
@@ -111,7 +111,28 @@ pub fn lint(f: &mut Loaded) -> Result<Vec<String>, String> {
   uncertain_groups(f, &mut out)?;
   after_last_goal(f, &mut out);
   unused_words(f, &mut out);
+  about_statements(f, &mut out);
   Ok(out)
+}
+
+/// Words that take a statement: Canon knows only whether a statement is true,
+/// so what holds of one truth holds of every other.
+fn about_statements(f: &Loaded, out: &mut Vec<String>) {
+  for w in &f.words {
+    let mut ty = &w.ty;
+    let mut takes = false;
+    while let Some((a, r)) = ty.dest_fun() {
+      takes |= a.is_bool();
+      ty = r;
+    }
+    if takes {
+      out.push(format!(
+        "line {}: the word `{}` takes a statement, and Canon cannot tell two true statements apart, or two false ones: \
+         what `{}` says of one holds of every other. See `canon docs limits`.",
+        w.line, w.name, w.name
+      ));
+    }
+  }
 }
 
 fn contradictions(f: &mut Loaded, out: &mut Vec<String>) -> Result<(), String> {
@@ -429,8 +450,8 @@ fn quotes(f: &Loaded, out: &mut Vec<String>) -> Result<(), String> {
     let Some(q) = &e.source else { continue };
     let (head, formula) = match &e.kind {
       Kindof::Premise { label, statement, .. } => (format!("prem {label}"), statement),
-      Kindof::Defeasible(i) if i.kind == Kind::Rule => (format!("rule {}", i.label), &i.statement),
-      Kindof::Defeasible(i) => (format!("obj {}", i.label), &i.statement),
+      Kindof::Defeasible(i, _) if i.kind == Kind::Rule => (format!("rule {}", i.label), &i.statement),
+      Kindof::Defeasible(i, _) => (format!("obj {}", i.label), &i.statement),
       Kindof::Unless(x, _) => (format!("unl {}", x.rule), &x.statement),
       Kindof::Goal(g) => (format!("{} {}", g.expect.keyword(), g.label), &g.claim),
       Kindof::Def { .. } | Kindof::Prefer { .. } => continue,
@@ -503,7 +524,7 @@ fn new_words(f: &Loaded, out: &mut Vec<String>) {
     for before in &f.entries[..i] {
       match &before.kind {
         Kindof::Premise { statement, .. } => f.l.unlift(statement).free_vars(&mut theirs),
-        Kindof::Defeasible(it) => it.statement.free_vars(&mut theirs),
+        Kindof::Defeasible(it, _) => it.statement.free_vars(&mut theirs),
         _ => {},
       }
     }
@@ -512,7 +533,7 @@ fn new_words(f: &Loaded, out: &mut Vec<String>) {
     let covered = |ty: &Type| {
       f.entries[..i].iter().any(|before| match &before.kind {
         Kindof::Premise { statement, .. } => binds(&f.l.unlift(statement), ty),
-        Kindof::Defeasible(it) => binds(&it.statement, ty),
+        Kindof::Defeasible(it, _) => binds(&it.statement, ty),
         _ => false,
       })
     };
@@ -628,8 +649,8 @@ fn after_last_goal(f: &Loaded, out: &mut Vec<String>) {
     let what = match &e.kind {
       Kindof::Premise { label, .. } if crate::load::applied(label) => continue,
       Kindof::Premise { label, .. } => format!("prem {label}"),
-      Kindof::Defeasible(i) if i.kind == Kind::Rule => format!("rule {}", i.label),
-      Kindof::Defeasible(i) => format!("obj {}", i.label),
+      Kindof::Defeasible(i, _) if i.kind == Kind::Rule => format!("rule {}", i.label),
+      Kindof::Defeasible(i, _) => format!("obj {}", i.label),
       Kindof::Unless(x, _) => format!("unl {}", x.rule),
       Kindof::Prefer { stronger, weaker } => format!("pref {stronger} over {weaker}"),
       Kindof::Def { .. } | Kindof::Goal(_) => continue,
@@ -647,7 +668,7 @@ fn unused_words(f: &Loaded, out: &mut Vec<String>) {
     match &e.kind {
       Kindof::Def { rhs, .. } => rhs.free_vars(&mut used),
       Kindof::Premise { statement, .. } => statement.free_vars(&mut used),
-      Kindof::Defeasible(i) => i.statement.free_vars(&mut used),
+      Kindof::Defeasible(i, _) => i.statement.free_vars(&mut used),
       Kindof::Unless(x, _) => x.statement.free_vars(&mut used),
       Kindof::Goal(g) => g.claim.free_vars(&mut used),
       Kindof::Prefer { .. } => {},
@@ -677,7 +698,7 @@ fn dead_exceptions(f: &mut Loaded, out: &mut Vec<String>) -> Result<(), String> 
       continue;
     }
     let Some(rule) = f.entries.iter().find_map(|r| match &r.kind {
-      Kindof::Defeasible(i) if i.label == x.rule => Some(&i.statement),
+      Kindof::Defeasible(i, _) if i.label == x.rule => Some(&i.statement),
       _ => None,
     }) else {
       continue;
@@ -804,7 +825,7 @@ fn dead_rules(f: &mut Loaded, out: &mut Vec<String>) -> Result<(), String> {
     let line = f
       .entries
       .iter()
-      .find(|e| matches!(&e.kind, Kindof::Defeasible(i) if i.label == rule.label))
+      .find(|e| matches!(&e.kind, Kindof::Defeasible(i, _) if i.label == rule.label))
       .map_or(0, |e| e.line);
     let mut msg = format!(
       "line {line}: rule {} can never apply: nothing stated establishes its condition (certified: everything stated holds in a model where it fails).",

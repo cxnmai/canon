@@ -142,6 +142,37 @@ line 3  prem Rule  Dana a voter.
 relation has no meaning, Canon prints it as written, `voter(Dana)`: still
 exact, but not for a reader.
 
+## A second form, after `|`
+
+Canon works out the other forms of a meaning itself: `does not vote` from
+`votes`, `Ann and Bo vote` from `Ann votes`. Where its guess is not good
+English, write the form after `|`:
+
+- after a verb phrase or a sentence, how it is **denied**: `votes |
+  abstains`;
+- after a name, `they`, for a name of **several things**: `the famine deaths
+  | they`.
+
+```cn
+'person bo: Bo
+'group deaths: the famine deaths | they
+'person -> bool voter: votes | abstains
+'group -> bool foreseen: was foreseen
+won: the vote was won | the vote was lost
+prem Bo: not voter bo
+prem Deaths: foreseen deaths
+prem Lost: not won
+```
+
+```output read
+line 6  prem Bo      Bo abstains.
+line 7  prem Deaths  The famine deaths were foreseen.
+line 8  prem Lost    The vote was lost.
+```
+
+This changes only what Canon prints. `not voter bo` is still the denial of
+`voter bo`, whatever the two forms say, so write forms that are opposites.
+
 ## Names
 
 - **Words** start with a lowercase letter: `dana`, `citizen`, `raining`.

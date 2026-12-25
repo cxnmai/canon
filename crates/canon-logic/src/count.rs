@@ -267,7 +267,9 @@ impl Logic {
         have.push(v.clone());
       }
     }
-    let View::Const(name, _) = f.view() else { unreachable!("a counting statement") };
+    let View::Const(name, _) = f.view() else {
+      unreachable!("a counting statement")
+    };
     let def = thy.inst_type(&[("a", ty.clone())], self.user_definition(name).expect("defined"))?;
     let at = self.ap_thm(&def, p)?; // ⊢ C p = (\p. B) p
     let red = self.head_beta(&at.concl().dest_eq().expect("equation").1.clone())?;
@@ -315,7 +317,11 @@ impl Logic {
     let mut picks: Vec<Term> = Vec::new();
     loop {
       let cur = chain.last().expect("not empty");
-      let next = if universal { self.forall_type(cur).is_some() } else { self.dest_exists(cur).is_some() };
+      let next = if universal {
+        self.forall_type(cur).is_some()
+      } else {
+        self.dest_exists(cur).is_some()
+      };
       if !next {
         break;
       }

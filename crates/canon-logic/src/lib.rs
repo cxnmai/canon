@@ -22,6 +22,7 @@ mod classical;
 mod count;
 mod defs;
 mod deontic;
+mod distinct;
 pub mod english;
 mod finite;
 mod intuit;

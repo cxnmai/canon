@@ -6,42 +6,6 @@ Two groups. **Ready to build** has features whose meaning is settled: what is le
 
 ## Ready to build
 
-### 1. Warn about words that take statements
-
-`believes ann rain` works, but Canon identifies any two statements with the same truth value (`canon docs limits`, "Belief, knowledge ..."). `lint` could say so whenever a file declares such a word.
-
-*Default:* warn once per word, in `lint`.
-
-### 2. Distinct names in one line **(key)**
-
-`ann` and `bo` may be the same person unless a premise denies it, and most authors mean two people. `distinct ann bo cy` would replace one `not (a = b)` per pair (ten for five names).
-
-*Default:* exactly the pairwise `not (a = b)` premises, under one label.
-
-### 3. Independent events
-
-Independence has to be written as an equation. `independent a b` would expand to `chance (a and b) = chance (a) * chance (b)`.
-
-*Default:* two events only; three or more stay equations until someone needs them.
-
-### 4. Errors with a place in the line
-
-Errors give the line. The parser knows the position in the formula too, and could show it under the source line.
-
-*Default:* show the line with a mark under the position; still stop at the first error.
-
-### 5. Counting: exactly, at least, at most **(key)**
-
-"At most one person can win" and "exactly two witnesses" have no short form. `at least 2 x. p x` and `exactly 1 x. p x` can be definitions over `some` and `=`. ("Most" is different: it needs a finite count, or the existing `chance x. (...) > 50%`.)
-
-*Default:* plain definitions over `some` and `=`, so different names still need `distinct` to count as different things.
-
-### 6. Prefer counterexamples where different names are different things **(key)**
-
-A counterexample may make Ann and Bo one person even when another keeps them apart. Canon could look for the second kind first, and say so when only a merged one exists.
-
-*Default:* try for a counterexample that keeps the names apart; if only a merged one exists, show it and say so.
-
 ### 7. Narrower groups that follow from a premise
 
 A group's rate gives way to a narrower group's only when the narrower condition contains the broader one (`smoker x and heavy x`). From `every x. heavy x => smoker x` Canon does not see it, and reports the two rates as contradicting each other.
@@ -60,31 +24,6 @@ There is no `--json`. Editors, and programs that write `.cn` files and act on th
 
 *Default:* one object per goal with the verdict, premises used and counterexample; marked unstable while Canon is in early development.
 
-### 10. `from` and readings on rules
-
-A weighed goal takes no `from`, and a rule cannot belong to a reading. Both work for premises, and arguments that need them for rules are common in law.
-
-*Default:* `from` limits everything the goal weighs, attackers included; a rule in a reading is visible only under that reading, as premises are.
-
-### 11. Unstated premises **(key)**
-
-Arguments leave premises out. `--fix` proposes some, but nothing in the file can say "the author does not state this, I supply it". A marker (`prem Bridge [assumed]: ...`, or a keyword of its own) would let `read` list supplied premises apart from the source's, and let each goal say which of its supports the author never stated.
-
-*Default:* reporting only; verdicts do not change.
-
-### 12. Lemmas: use a proved claim as a premise **(key)**
-
-Real arguments go in steps. Canon proves each goal from the premises alone, and `from` accepts only premises:
-
-```
-clm L: tall ann or tall bo
-clm M from L: tall bo or tall ann     -- error: no premise `L` before this line
-```
-
-A step form (`step L from A, B: ...`) would let the file show the argument's structure, let Canon say *which step* fails, and make long arguments faster to prove. A step that is not proved must not silently support later ones: its failure should carry over to their verdicts. The kernel already composes such proofs (`disch`, then modus ponens).
-
-*Default:* a step is checked like `clm`. If it is not proved, goals that use it say so and are not reported as proved. Deduced steps only at first, not weighed ones.
-
 ### 13. Shared vocabularies
 
 No file can use another's words. A `use words.cn` line would let several arguments about one text, or several versions of one argument, share meanings.
@@ -96,14 +35,6 @@ No file can use another's words. A `use words.cn` line would let several argumen
 When an argument is revised, the question is what changed: which verdicts moved, and because of which line. `canon diff old.cn new.cn` could answer it from what `check` already computes.
 
 *Default:* match lines by label, and report the rest as added or removed.
-
-### 15. Meanings that Canon cannot inflect
-
-- Plurals: "The famine deaths does not cost ...". Canon cannot tell that a name is plural; a mark on the word would do.
-- Past and compound verbs: only the first verb of a meaning is negated on the verb, and only in the present tense and with common auxiliaries. Everything else is "It is not the case that ...". An optional second form (`voter: votes | does not vote`) would settle every case.
-- Tense, mood and stress of the source are lost; `read` cannot warn about it.
-
-*Default:* an optional plural mark and an optional negated form on the word; without them, today's behaviour.
 
 ### 16. Subtraction
 

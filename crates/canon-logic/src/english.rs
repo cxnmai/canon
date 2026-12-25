@@ -57,7 +57,39 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Bool atom: the whole sentence ("the theory is true"). Individual: its name
 /// ("Dana").
 #[derive(Clone, Debug, Default)]
-pub struct Glosses(pub BTreeMap<String, String>);
+pub struct Glosses(
+  pub BTreeMap<String, String>,
+  /// A second form of a meaning, by the meaning: how it is denied (`votes`:
+  /// `does not vote`), or `they` for a name of several things.
+  pub BTreeMap<String, String>,
+);
+
+impl Glosses {
+  /// The verb phrase `vp` denied: as the file says it, else worked out.
+  fn negate_vp(&self, vp: &str) -> Option<String> {
+    self.1.get(vp).cloned().or_else(|| negate_vp(vp))
+  }
+
+  /// The sentence `s` denied, likewise.
+  fn negate_sentence(&self, s: &str) -> Option<String> {
+    self.1.get(s).cloned().or_else(|| negate_sentence(s))
+  }
+
+  /// Whether `subj` names several things ("the deaths", "the parents of Ann").
+  fn several(&self, subj: &str) -> bool {
+    self.1.iter().any(|(name, form)| {
+      form == "they"
+        && subj
+          .strip_prefix(name.as_str())
+          .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    })
+  }
+
+  /// `vp` as it is said of `subj`.
+  fn agree(&self, subj: &str, vp: &str) -> String {
+    agree(if self.several(subj) { "they" } else { subj }, vp)
+  }
+}
 
 /// Verbalize `t`: a bool term becomes a capitalized sentence ending in a
 /// period; any other term becomes a noun phrase.
@@ -736,6 +768,16 @@ impl<'a> Cx<'a> {
     if let Some((op, k, p)) = self.l.dest_count(t) {
       return self.count(op, k, p);
     }
+    if let Some(things) = self.l.dest_distinct(t) {
+      let mut named: Vec<String> = things.into_iter().map(|x| self.text(x)).collect();
+      let last = named.pop().unwrap_or_default();
+      let all = if named.len() > 1 { "all " } else { "" };
+      return Frag {
+        s: format!("{} and {last} are {all}different", named.join(", ")),
+        lv: 1,
+        open: false,
+      };
+    }
     match self.kind(t) {
       K::And(..) => self.group(t, true),
       K::Or(..) => self.group(t, false),
@@ -818,7 +860,7 @@ impl<'a> Cx<'a> {
     if let K::Modal(m, b) = self.kind(a) {
       return self.modal(m, b, true);
     }
-    if matches!(self.kind(a), K::Other) && self.l.dest_count(a).is_none() {
+    if matches!(self.kind(a), K::Other) && self.l.dest_count(a).is_none() && self.l.dest_distinct(a).is_none() {
       let at = self.atom(a);
       if let Some(neg) = at.neg {
         return atomf(neg);
@@ -935,7 +977,7 @@ impl<'a> Cx<'a> {
     }
     if let K::Not(a) = self.kind(q)
       && let Some(vp) = self.unary_vp(a, x)
-      && let Some(neg) = negate_vp(&vp)
+      && let Some(neg) = self.g.negate_vp(&vp)
     {
       return Qf::Neg(vp, neg);
     }
@@ -956,7 +998,7 @@ impl<'a> Cx<'a> {
       return Some(vp);
     }
     if let K::Not(a) = self.kind(t) {
-      return self.unary_vp(a, x).and_then(|vp| negate_vp(&vp));
+      return self.unary_vp(a, x).and_then(|vp| self.g.negate_vp(&vp));
     }
     None
   }
@@ -1103,10 +1145,11 @@ impl<'a> Cx<'a> {
     let num = |n: &str| if one { n.to_string() } else { plural(n) };
     // "teachers", "people that vote" and what the rest says of them.
     let split = match self.kind(&body) {
-      K::And(g, q) => match self.unary_vp(g, &x).as_deref().and_then(noun_of) {
-        Some(n) => Some((n.to_string(), q)),
-        None => None,
-      },
+      K::And(g, q) => self
+        .unary_vp(g, &x)
+        .as_deref()
+        .and_then(noun_of)
+        .map(|n| (n.to_string(), q)),
       _ => None,
     };
     let (noun, rest) = match &split {
@@ -1197,6 +1240,7 @@ impl<'a> Cx<'a> {
     };
     let (subj, obj) = if swap { (b, a) } else { (a, b) };
     let (s, o) = (self.text(subj), self.text(obj));
+    let (yes, no) = (self.g.agree(&s, yes), self.g.agree(&s, no));
     Atom {
       f: atomf(format!("{s} {yes} {o}")),
       neg: Some(format!("{s} {no} {o}")),
@@ -1213,8 +1257,8 @@ impl<'a> Cx<'a> {
     if let Some((l, r)) = t.dest_eq() {
       let (a, b) = (self.text(l), self.text(r));
       return Atom {
-        f: atomf(format!("{a} is {b}")),
-        neg: Some(format!("{a} is not {b}")),
+        f: atomf(format!("{a} {} {b}", self.g.agree(&a, "is"))),
+        neg: Some(format!("{a} {} {b}", self.g.agree(&a, "is not"))),
       };
     }
     let (h, args) = spine(t);
@@ -1239,7 +1283,7 @@ impl<'a> Cx<'a> {
     match (args.as_slice(), gloss) {
       ([], _) => {
         let s = gloss.map_or_else(|| format!("{} holds", n.replace('_', " ")), str::to_string);
-        let neg = negate_sentence(&s);
+        let neg = self.g.negate_sentence(&s);
         Atom { f: atomf(s), neg }
       },
       // "Smith believes that" with a statement, "Ann believes that" with a
@@ -1255,7 +1299,13 @@ impl<'a> Cx<'a> {
         let (yes, no) = match first {
           [a] => {
             let a = self.text(a);
-            (format!("{a} {}", agree(&a, g)), negate_vp(g).map(|n| format!("{a} {}", agree(&a, &n))))
+            (
+              format!("{a} {}", self.g.agree(&a, g)),
+              self
+                .g
+                .negate_vp(g)
+                .map(|n| format!("{a} {}", self.g.agree(&a, &n))),
+            )
           },
           _ => (g.to_string(), None),
         };
@@ -1275,22 +1325,31 @@ impl<'a> Cx<'a> {
         let a = self.text(a);
         let rest: Vec<String> = rest.iter().map(|x| self.text(x)).collect();
         Atom {
-          f: atomf(format!("{a} {}", agree(&a, &fill(g, &rest)))),
-          neg: negate_vp(g).map(|n| format!("{a} {}", agree(&a, &fill(&n, &rest)))),
+          f: atomf(format!("{a} {}", self.g.agree(&a, &fill(g, &rest)))),
+          neg: self
+            .g
+            .negate_vp(g)
+            .map(|n| format!("{a} {}", self.g.agree(&a, &fill(&n, &rest)))),
         }
       },
       ([a], Some(g)) => {
         let a = self.text(a);
         Atom {
-          f: atomf(format!("{a} {}", agree(&a, g))),
-          neg: negate_vp(g).map(|n| format!("{a} {}", agree(&a, &n))),
+          f: atomf(format!("{a} {}", self.g.agree(&a, g))),
+          neg: self
+            .g
+            .negate_vp(g)
+            .map(|n| format!("{a} {}", self.g.agree(&a, &n))),
         }
       },
       ([a, b], Some(g)) => {
         let (a, b) = (self.text(a), self.text(b));
         Atom {
-          f: atomf(format!("{a} {} {b}", agree(&a, g))),
-          neg: negate_vp(g).map(|n| format!("{a} {} {b}", agree(&a, &n))),
+          f: atomf(format!("{a} {} {b}", self.g.agree(&a, g))),
+          neg: self
+            .g
+            .negate_vp(g)
+            .map(|n| format!("{a} {} {b}", self.g.agree(&a, &n))),
         }
       },
       ([_, p, w], Some(g)) if p.ty().dest_fun().is_some() => {

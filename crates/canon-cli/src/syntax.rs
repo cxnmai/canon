@@ -40,6 +40,8 @@ pub enum Stmt {
   Defeasible {
     kind: Kind,
     label: String,
+    /// `rule L [A]: φ`: the reading a rule belongs to.
+    reading: Option<String>,
     body: String,
   },
   /// `unl R: E`: an exception (undercutter) to rule `R`.
@@ -96,7 +98,7 @@ fn split_readings(head: &str, n: usize) -> Result<(String, Vec<String>), String>
 fn split_reading(head: &str, n: usize) -> Result<(String, Option<String>), String> {
   let (label, mut readings) = split_readings(head, n)?;
   if readings.len() > 1 {
-    return Err(format!("line {n}: a premise belongs to one reading, got {}", readings.join(", ")));
+    return Err(format!("line {n}: a premise or rule belongs to one reading, got {}", readings.join(", ")));
   }
   Ok((label, readings.pop()))
 }
@@ -253,13 +255,14 @@ pub fn statements(src: &str) -> Result<Vec<(usize, Stmt)>, String> {
         },
         "rule" | "obj" => {
           let (head, body) = labelled(rest)?;
-          let (label, readings) = split_readings(&head, n)?;
-          if !readings.is_empty() {
-            return Err(format!("line {n}: `{kw}` cannot belong to a reading"));
+          let (label, reading) = split_reading(&head, n)?;
+          if kw == "obj" && reading.is_some() {
+            return Err(format!("line {n}: `obj` cannot belong to a reading"));
           }
           Stmt::Defeasible {
             kind: if kw == "rule" { Kind::Rule } else { Kind::Objection },
             label,
+            reading,
             body,
           }
         },

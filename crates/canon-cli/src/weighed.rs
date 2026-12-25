@@ -73,7 +73,7 @@ fn one(f: &mut Loaded, i: usize, choice: &Choice, flags: Flags) -> Result<Row, S
   };
   let (expect, claim) = (goal.expect, goal.claim.clone());
   let at = |s: String| format!("line {line}: {s}");
-  let theory = f.theory(i, choice).map_err(at)?;
+  let theory = f.theory(i, goal, choice).map_err(at)?;
   let a = assess(&f.l, &theory, &claim).map_err(|x| at(x.to_string()))?;
   // What the opposite of the claim comes to, for a claim that nothing
   // accepted supports.
@@ -116,6 +116,11 @@ fn one(f: &mut Loaded, i: usize, choice: &Choice, flags: Flags) -> Result<Row, S
       "WARNING: {}, so anything follows from the premises; this verdict says nothing about the claim.",
       contradict(&f.l, &strict, &core)
     ));
+  }
+  for name in crate::deductive::unsettled(f, i, choice).map_err(at)? {
+    row
+      .always
+      .push(format!("{name} is not proved, so it is left out."));
   }
   if a.truncated {
     row
@@ -415,6 +420,17 @@ fn why(f: &Loaded, th: &Theory, a: &Assessment, d: &Decisiveness, opposite: Opti
       st.paint("Undecided:", Paint::Unknown)
     ),
   }];
+  if a.status == Status::In {
+    let used: Vec<&str> = support
+      .iter()
+      .filter(|&&i| a.arguments[i].status == Status::In)
+      .flat_map(|&i| a.arguments[i].uses.iter().map(|u| rule_of(u)))
+      .collect();
+    let supplied = f.unsourced(&used);
+    if !supplied.is_empty() {
+      out.push(format!("Not in the source: {}.", and_list(&supplied)));
+    }
+  }
   if !d.lines.is_empty() {
     out.push(format!("Lines of support: {}.", d.lines.join("; ")));
   }
@@ -607,7 +623,7 @@ fn questions(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment) -> Resul
       .iter()
       .filter_map(|en| match &en.kind {
         Kindof::Premise { label, .. } => Some(label.as_str()),
-        Kindof::Defeasible(i) => Some(i.label.as_str()),
+        Kindof::Defeasible(i, _) => Some(i.label.as_str()),
         _ => None,
       })
       .collect();

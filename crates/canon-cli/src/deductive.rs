@@ -3,7 +3,7 @@
 
 use crate::check::{Flags, Row};
 use crate::lint::{contradict, contradiction, trimmed};
-use crate::load::{Expect, Kindof, Loaded, depends_on, headed, is_builtin};
+use crate::load::{Choice, Expect, Goal, Kindof, Loaded, Word, depends_on, headed, is_builtin};
 use crate::pivots;
 use crate::say::{and_list, model, say};
 use crate::style::{Paint, Style};
@@ -13,6 +13,81 @@ use canon_audit::readings::variants;
 use canon_audit::{Certificate, Outcome, Premise, Searched, consistency, countermodel, report};
 use canon_kernel::{Term, Thm};
 use canon_logic::Logic;
+
+/// The claim at entry `j`, proved from the premises alone, the claims it
+/// uses included, when premises are read as `choice` says; `None` when some
+/// step on the way is not proved.
+pub fn settled(f: &Loaded, j: usize, choice: &Choice) -> Result<Option<Thm>, String> {
+  let key = (j, choice.clone());
+  if let Some(known) = f.settled.borrow().get(&key) {
+    return Ok(known.clone());
+  }
+  let Kindof::Goal(g) = &f.entries[j].kind else {
+    unreachable!("a claim is a goal")
+  };
+  let selected = f.selected(j, g, choice)?;
+  let lemmas = lemmas(f, j, g, choice)?;
+  let usable: Vec<Term> = selected
+    .iter()
+    .map(|p| p.statement.clone())
+    .filter(|s| !lemmas.iter().any(|l| l.proof.is_none() && l.claim == *s))
+    .collect();
+  let out = match f.l.prove(&usable, &g.claim).map_err(e)? {
+    Some(th) => Some(composed(f, th, &lemmas)?),
+    None => None,
+  };
+  f.settled.borrow_mut().insert(key, out.clone());
+  Ok(out)
+}
+
+/// A claim named after `from`.
+struct Lemma {
+  label: String,
+  claim: Term,
+  /// From the premises alone; `None`: not proved.
+  proof: Option<Thm>,
+}
+
+fn lemmas(f: &Loaded, i: usize, goal: &Goal, choice: &Choice) -> Result<Vec<Lemma>, String> {
+  let mut out = Vec::new();
+  for name in goal.from.iter().flatten() {
+    if let Some(j) = f.lemma(i, name)?
+      && let Kindof::Goal(g) = &f.entries[j].kind
+    {
+      out.push(Lemma {
+        label: name.clone(),
+        claim: g.claim.clone(),
+        proof: settled(f, j, choice)?,
+      });
+    }
+  }
+  Ok(out)
+}
+
+/// The claims named after `from` at entry `i` that are not proved.
+pub fn unsettled(f: &Loaded, i: usize, choice: &Choice) -> Result<Vec<String>, String> {
+  let Kindof::Goal(g) = &f.entries[i].kind else { unreachable!("a goal") };
+  Ok(
+    lemmas(f, i, g, choice)?
+      .into_iter()
+      .filter(|l| l.proof.is_none())
+      .map(|l| l.label)
+      .collect(),
+  )
+}
+
+/// `th` with the claims it uses replaced by their own proofs.
+fn composed(f: &Loaded, mut th: Thm, lemmas: &[Lemma]) -> Result<Thm, String> {
+  for l in lemmas {
+    if let Some(p) = &l.proof
+      && th.hyps().contains(&l.claim)
+      && !p.hyps().contains(&l.claim)
+    {
+      th = f.l.prove_hyp(p, &th).map_err(e)?;
+    }
+  }
+  Ok(th)
+}
 
 enum Deduced {
   Proved(Thm),
@@ -41,9 +116,14 @@ pub fn run(f: &mut Loaded, i: usize, flags: Flags) -> Result<Vec<Row>, String> {
     .map(|c| f.selected(i, goal, c))
     .collect::<Result<Vec<_>, _>>()?;
   let at = |s: String| format!("line {line}: {s}");
+  let steps = choices
+    .iter()
+    .map(|c| lemmas(f, i, goal, c))
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(at)?;
   let mut rows = Vec::new();
-  for (c, selected) in choices.iter().zip(selections) {
-    let mut row = one(f, &selected, &claim, expect, flags).map_err(at)?;
+  for ((c, selected), steps) in choices.iter().zip(selections).zip(steps) {
+    let mut row = one(f, &selected, &steps, &claim, expect, flags).map_err(at)?;
     row.head = headed(&label, c);
     rows.push(row);
   }
@@ -54,22 +134,76 @@ pub fn run(f: &mut Loaded, i: usize, flags: Flags) -> Result<Vec<Row>, String> {
   Ok(rows)
 }
 
-fn one(f: &mut Loaded, selected: &[Premise], claim: &Term, expect: Expect, flags: Flags) -> Result<Row, String> {
+/// The most names of one type a counterexample is asked to keep apart.
+const MAX_APART: usize = 8;
+
+/// A counterexample like `c` in which different names are different things,
+/// if there is one, since that is what a file mostly means by them; else `c`
+/// itself, and whether it makes two names one.
+fn apart(l: &mut Logic, words: &[Word], stated: &[Term], claim: &Term, c: Certificate) -> Result<(Certificate, bool), String> {
+  let value = |w: &Word| {
+    c.values
+      .iter()
+      .find(|(p, _)| matches!(p.view(), canon_kernel::View::Free(n, _) if **n == *w.name))
+      .map(|(_, v)| v)
+  };
+  let named: Vec<(&Word, &Term)> = words
+    .iter()
+    .filter(|w| matches!(w.ty.kind(), canon_kernel::TypeKind::Var(_)))
+    .filter_map(|w| Some((w, value(w)?)))
+    .collect();
+  let mut together = stated.to_vec();
+  let mut merged = false;
+  let mut most = 0;
+  let not = l.konst("not").map_err(e)?;
+  for (i, (a, va)) in named.iter().enumerate() {
+    let same = named.iter().filter(|(w, _)| w.ty == a.ty).count();
+    most = most.max(same);
+    for (b, vb) in named[i + 1..].iter().filter(|(b, _)| b.ty == a.ty) {
+      merged |= va == vb;
+      let term = |w: &Word| Term::free(&w.name, w.ty.clone()).map_err(e);
+      let eq = Term::mk_eq(&term(a)?, &term(b)?).map_err(e)?;
+      together.push(Term::comb(&not, &eq).map_err(e)?);
+    }
+  }
+  if !merged {
+    return Ok((c, false));
+  }
+  if most > MAX_APART {
+    return Ok((c, false));
+  }
+  let size = max_domain(l).max(most);
+  Ok(match countermodel(l, &together, claim, size).map_err(e)? {
+    Outcome::Model(better) => (better, false),
+    Outcome::NoModel(_) => (c, true),
+  })
+}
+
+fn one(f: &mut Loaded, selected: &[Premise], steps: &[Lemma], claim: &Term, expect: Expect, flags: Flags) -> Result<Row, String> {
   let stated: Vec<Term> = selected.iter().map(|p| p.statement.clone()).collect();
   let sure_matters = selected.iter().any(|p| f.confidence(&p.label).is_some());
   let l = &mut f.l;
   let opposite = l.opposite(claim).map_err(e)?;
+  let mut merged = false;
   let result = match l.prove(&stated, claim).map_err(e)? {
     Some(th) => Deduced::Proved(th),
     None => match l.prove(&stated, &opposite).map_err(e)? {
       Some(th) => Deduced::Opposite(
         th,
-        countermodel(l, &stated, claim, max_domain(l))
+        match countermodel(l, &stated, claim, max_domain(l))
           .map_err(e)?
-          .model(),
+          .model()
+        {
+          Some(c) => Some(apart(l, &f.words, &stated, claim, c)?.0),
+          None => None,
+        },
       ),
       None => match countermodel(l, &stated, claim, max_domain(l)).map_err(e)? {
-        Outcome::Model(c) => Deduced::Refuted(c),
+        Outcome::Model(c) => {
+          let (c, same) = apart(l, &f.words, &stated, claim, c)?;
+          merged = same;
+          Deduced::Refuted(c)
+        },
         Outcome::NoModel(s) => Deduced::Unknown(s),
       },
     },
@@ -81,6 +215,35 @@ fn one(f: &mut Loaded, selected: &[Premise], claim: &Term, expect: Expect, flags
     Deduced::Proved(th) if listed && !sure_matters => Deduced::Proved(trimmed(l, th)?),
     Deduced::Opposite(th, c) if listed => Deduced::Opposite(trimmed(l, th)?, c),
     other => other,
+  };
+  // A claim used but not proved: the verdict can do without it, or it holds
+  // only if that claim does.
+  let open = |th: &Thm| -> Vec<&Lemma> {
+    steps
+      .iter()
+      .filter(|s| s.proof.is_none() && th.hyps().contains(&s.claim))
+      .collect()
+  };
+  let without: Vec<Term> = stated
+    .iter()
+    .filter(|t| !steps.iter().any(|s| s.proof.is_none() && s.claim == **t))
+    .cloned()
+    .collect();
+  let instead = |goal: &Term, th: Thm| -> Result<Thm, String> {
+    match l.prove(&without, goal).map_err(e)? {
+      Some(better) if listed => trimmed(l, better),
+      Some(better) => Ok(better),
+      None => Ok(th),
+    }
+  };
+  let result = match result {
+    Deduced::Proved(th) if !open(&th).is_empty() => Deduced::Proved(instead(claim, th)?),
+    Deduced::Opposite(th, c) if !open(&th).is_empty() => Deduced::Opposite(instead(&opposite, th)?, c),
+    other => other,
+  };
+  let missing: Vec<String> = match &result {
+    Deduced::Proved(th) | Deduced::Opposite(th, _) => open(th).iter().map(|s| s.label.clone()).collect(),
+    _ => Vec::new(),
   };
   let mut row = Row {
     verdict: match result {
@@ -98,6 +261,13 @@ fn one(f: &mut Loaded, selected: &[Premise], claim: &Term, expect: Expect, flags
     (Expect::Fails, _) => Some("expected not to follow (rfte)".into()),
     (Expect::Nothing, _) => None,
   };
+  if !missing.is_empty() {
+    let (is, holds) = if missing.len() == 1 { ("is", "holds") } else { ("are", "hold") };
+    row.sure = format!(", if {} {holds}", and_list(&missing));
+    if expect != Expect::Nothing {
+      row.failed = Some(format!("{} {is} not proved", and_list(&missing)));
+    }
+  }
   // A countermodel is a model of the premises; otherwise they may
   // contradict each other, and then the verdict says nothing.
   let contradictory = if matches!(result, Deduced::Refuted(_)) {
@@ -119,9 +289,21 @@ fn one(f: &mut Loaded, selected: &[Premise], claim: &Term, expect: Expect, flags
   // The premises the settled proof uses: the shrunk set when the bound
   // shrank it, so the listing and the bound describe the same proof.
   let (support, sure) = match &result {
-    Deduced::Proved(th) if !contradictory => {
-      let (labels, sure) = crate::confidence::sure(f, selected, claim, th)?;
-      (Some(labels), sure)
+    Deduced::Proved(th) if !contradictory && missing.is_empty() => {
+      if steps.iter().any(|s| th.hyps().contains(&s.claim)) {
+        // The doubts are those of the premises behind the claims it uses.
+        let whole = composed(f, th.clone(), steps)?;
+        let behind = f.behind(whole.hyps());
+        (None, crate::confidence::sure(f, &behind, claim, &whole)?.1)
+      } else {
+        let usable: Vec<Premise> = selected
+          .iter()
+          .filter(|p| without.contains(&p.statement))
+          .cloned()
+          .collect();
+        let (labels, sure) = crate::confidence::sure(f, &usable, claim, th)?;
+        (Some(labels), sure)
+      }
     },
     _ => (None, None),
   };
@@ -143,6 +325,31 @@ fn one(f: &mut Loaded, selected: &[Premise], claim: &Term, expect: Expect, flags
       _ => Vec::new(),
     };
     row.why = why(f, selected, claim, &result, &used, flags.style);
+    // Behind a claim it uses are premises too.
+    let whole = match &result {
+      Deduced::Proved(th) | Deduced::Opposite(th, _) => Some(composed(f, th.clone(), steps)?),
+      _ => None,
+    };
+    if let Some(th) = whole {
+      let behind = f.behind(th.hyps());
+      let mut labels: Vec<&str> = behind.iter().map(|p| bare(&p.label)).collect();
+      labels.retain(|l| {
+        support
+          .as_ref()
+          .is_none_or(|s| s.iter().any(|x| bare(x) == *l))
+      });
+      let supplied = f.unsourced(&labels);
+      if !supplied.is_empty() {
+        row
+          .why
+          .insert(1, format!("Not in the source: {}.", and_list(&supplied)));
+      }
+    }
+    if merged {
+      row
+        .why
+        .push("No counterexample was found in which different names are different things.".into());
+    }
     if let Some(s) = &sure {
       row.why.push(s.why(|l| bare(l).to_string()));
     }

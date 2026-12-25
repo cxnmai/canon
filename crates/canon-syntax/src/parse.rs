@@ -9,6 +9,9 @@ use std::fmt;
 pub struct ParseError {
   /// Byte offset in the source.
   pub pos: usize,
+  /// Byte offset of what the message is about: `pos`, or where the argument
+  /// that does not fit starts.
+  pub at: usize,
   pub msg: String,
 }
 
@@ -163,6 +166,7 @@ fn lex(src: &str, nota: &Notation) -> Result<Vec<(Tok, usize)>, ParseError> {
         let frac = frac.unwrap_or("");
         let pct = crate::Percent::parse(&rest[..len], frac).ok_or_else(|| ParseError {
           pos: i,
+          at: i,
           msg: format!("a percentage has at most {} digits", crate::MAX_PERCENT_DIGITS),
         })?;
         out.push((Tok::Pct(pct), i));
@@ -179,6 +183,7 @@ fn lex(src: &str, nota: &Notation) -> Result<Vec<(Tok, usize)>, ParseError> {
       if len == 0 {
         return Err(ParseError {
           pos: i,
+          at: i,
           msg: "expected a type variable name after '".into(),
         });
       }
@@ -208,6 +213,7 @@ fn lex(src: &str, nota: &Notation) -> Result<Vec<(Tok, usize)>, ParseError> {
       };
       return Err(ParseError {
         pos: i,
+        at: i,
         msg: format!("unexpected character {c:?}{hint}"),
       });
     }
@@ -268,6 +274,7 @@ struct Choice {
 fn unfixed_error(names: &[String], at: usize) -> ParseError {
   ParseError {
     pos: at,
+    at,
     msg: format!(
       "the formula does not fix the type of `{}`; write it: `{} : ty.`",
       names[0],
@@ -308,6 +315,7 @@ impl<'a> Parser<'a> {
   fn err<T>(&self, msg: impl Into<String>) -> R<T> {
     Err(ParseError {
       pos: self.here(),
+      at: self.here(),
       msg: msg.into(),
     })
   }
@@ -439,10 +447,13 @@ impl<'a> Parser<'a> {
       if last_nonassoc == Some(p) {
         return self.err(format!("'{s}' is non-associative; add parentheses"));
       }
+      let sign = self.here();
       self.pos += 1;
       let rmin = if assoc == Assoc::Right { p } else { p + 1 };
       let rhs = self.expr(rmin)?;
-      lhs = self.apply_notation(&c, &if flip { [rhs, lhs] } else { [lhs, rhs] })?;
+      lhs = self
+        .apply_notation(&c, &if flip { [rhs, lhs] } else { [lhs, rhs] })
+        .map_err(|e| ParseError { at: sign, ..e })?;
       last_nonassoc = (assoc == Assoc::None).then_some(p);
     }
     Ok(lhs)
@@ -734,6 +745,38 @@ impl<'a> Parser<'a> {
       let msg = format!("`{n}` is no word of the formula language; {hint}");
       return self.err(msg);
     }
+    // `distinct a b …`: the constant for that many things of one type.
+    if let Some(Tok::Ident(n)) = self.peek()
+      && n == "distinct"
+      && !self.bound.iter().any(|(b, _)| b == n)
+      && !self.frees.iter().any(|(f, _)| f == n)
+      && self
+        .thy
+        .const_type(&format!("{}2", crate::DISTINCT))
+        .is_some()
+    {
+      self.pos += 1;
+      let mut args: Vec<Term> = Vec::new();
+      while matches!(self.peek(), Some(Tok::Ident(_) | Tok::Num(_))) || self.is_sym("(") {
+        let at = self.pos;
+        let a = self.atom()?;
+        if let Some(first) = args.first()
+          && first.ty() != a.ty()
+        {
+          self.pos = at;
+          return self.err(format!("`distinct` is for things of one kind, but {} and {}", what(first), what(&a)));
+        }
+        args.push(a);
+      }
+      if args.len() < 2 {
+        return self.err("`distinct` takes two things or more, like `distinct ann bo`");
+      }
+      let c = format!("{}{}", crate::DISTINCT, args.len());
+      if self.thy.const_type(&c).is_none() {
+        return self.err("`distinct` takes at most 26 things");
+      }
+      return self.apply_notation(&c, &args);
+    }
     // A bare polymorphic constant applied to arguments: infer its instance
     // from the argument types (`must r p w`), as notation does.
     if let Some(Tok::Ident(n)) = self.peek().cloned()
@@ -766,8 +809,11 @@ impl<'a> Parser<'a> {
     }
     let mut head = self.atom()?;
     while matches!(self.peek(), Some(Tok::Ident(_) | Tok::Num(_))) || self.is_sym("(") {
+      let at = self.here();
       let arg = self.atom()?;
-      head = self.apply(&head, &arg)?;
+      head = self
+        .apply(&head, &arg)
+        .map_err(|e| ParseError { at, ..e })?;
     }
     Ok(head)
   }

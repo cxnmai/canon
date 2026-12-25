@@ -132,6 +132,9 @@ impl Printer<'_> {
           g.tyvars(&mut v);
           v.is_empty()
         });
+        if self.plain && n.starts_with(crate::DISTINCT) {
+          return ("distinct".to_string(), ATOM);
+        }
         if self.plain || (monomorphic && is_ident(n) && !self.bound.iter().any(|(b, _)| **b == **n)) {
           (n.to_string(), ATOM)
         } else {

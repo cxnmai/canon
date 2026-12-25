@@ -17,7 +17,12 @@ pub fn read(f: &Loaded, style: Style, out: &mut String) {
       style.paint(tail, Paint::Dim)
     )
   };
-  let rows: Vec<(usize, String, String, Option<&str>)> = f
+  let under = |reading: &Option<String>| {
+    reading
+      .as_ref()
+      .map_or(String::new(), |r| format!(" [{r}]"))
+  };
+  let rows: Vec<(usize, String, String, Option<&str>, bool)> = f
     .entries
     .iter()
     .filter(|e| !matches!(&e.kind, Kindof::Premise { label, .. } if f.builtin(label)))
@@ -33,15 +38,18 @@ pub fn read(f: &Loaded, style: Style, out: &mut String) {
           head(
             "prem",
             label,
-            &reading
-              .as_ref()
-              .map_or(String::new(), |r| format!(" [{r}]")),
+            &under(reading),
             &confidence.map_or(String::new(), |c| format!(" ({} sure)", c.text())),
           ),
           say(&f.l, &f.glosses, statement),
         ),
-        Kindof::Defeasible(i) => (
-          head(if i.kind == canon_argue::Kind::Rule { "rule" } else { "obj" }, &i.label, "", ""),
+        Kindof::Defeasible(i, reading) => (
+          head(
+            if i.kind == canon_argue::Kind::Rule { "rule" } else { "obj" },
+            &i.label,
+            &under(reading),
+            "",
+          ),
           say(&f.l, &f.glosses, &i.statement),
         ),
         Kindof::Unless(x, _) => (head("unl", &x.rule, "", ""), say(&f.l, &f.glosses, &x.statement)),
@@ -58,7 +66,7 @@ pub fn read(f: &Loaded, style: Style, out: &mut String) {
           say(&f.l, &f.glosses, &g.claim),
         ),
       };
-      (e.line, head, said, e.source.as_deref())
+      (e.line, head, said, e.source.as_deref(), f.supplied(e))
     })
     .collect();
   let line_w = rows
@@ -67,11 +75,14 @@ pub fn read(f: &Loaded, style: Style, out: &mut String) {
     .max()
     .unwrap_or(0);
   let head_w = rows.iter().map(|r| visible_len(&r.1)).max().unwrap_or(0);
-  for (line, head, said, source) in rows {
+  for (line, head, said, source, supplied) in rows {
     let num = style.paint(&format!("line {line:<line_w$}"), Paint::Dim);
     writeln!(out, "{num}  {}  {said}", pad(&head, head_w)).ok();
+    let indent = 5 + line_w + 2 + head_w + 2;
+    if supplied {
+      writeln!(out, "{:indent$}{}", "", style.paint("not in the source", Paint::Dim)).ok();
+    }
     if let Some(s) = source {
-      let indent = 5 + line_w + 2 + head_w + 2;
       let quote = style.paint(&format!("\"{s}\""), Paint::Quote);
       writeln!(out, "{:indent$}{} {quote}", "", style.paint("source:", Paint::Dim)).ok();
     }

@@ -46,6 +46,9 @@ The line under the rows names the premise whose reading decides. Dana's
 citizenship follows only if the rule was meant strictly. A reading name is one word, and belongs to one label.
 A premise with no reading in brackets holds under every reading.
 
+A `rule` takes readings in the same way (`canon docs rules`): `rule Fly
+[Broad]: ...` and `rule Fly [Narrow]: ...`.
+
 ## Several ambiguous premises
 
 Each label with readings varies independently. A goal is checked under every

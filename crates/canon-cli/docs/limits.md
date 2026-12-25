@@ -59,6 +59,8 @@ prem P: b because a
 
 ```output check because.cn
 because.cn: line 3: `because` is no word of the formula language; a reason is a premise of its own, and what it supports a goal
+  prem P: b because a
+            ^
 ```
 
 ## What Canon assumes unless told
@@ -82,6 +84,7 @@ Different  does not follow  Ann is not Bo.
   Every premise can be true while it is false, for example if:
     Here Ann and Bo are the same.
     Ann is tall.
+  No counterexample was found in which different names are different things.
 
 Same       does not follow  Ann is Bo.
   Every premise can be true while it is false, for example if:
@@ -94,7 +97,9 @@ same.cn: all expectations met.
 
 The counterexample to `Different` is a situation where Ann and Bo are one
 person. If the premises tell them apart (say `not tall bo`), Canon proves
-they differ. When it matters, state `prem Apart: not (ann = bo)`.
+they differ. Canon looks first for a counterexample that keeps the names
+apart, and shows one that does not only when it finds no other, as here.
+When it matters, state `prem Apart: distinct ann bo`.
 
 ### Facts may differ in a situation where every duty is met
 
@@ -258,6 +263,29 @@ C  unknown  7 is a lucky number.
 function.cn: all expectations met.
 ```
 
+### Counting things in groups
+
+Canon proves what follows from a few things being counted: that two of them
+are the same, or that one is left over. An argument that splits a group and
+adds up the parts is mostly beyond the search:
+
+```cn
+'day -> bool work: is a workday
+prem Week: count x. (work x or not work x) = 3
+prem Work: count x. (work x) = 2
+qstn Off: count x. (not work x) = 1
+```
+
+```output check --why
+Off  unknown  There is exactly 1 day that is not a workday.
+  No proof found, and no counterexample with up to 5 thing(s).
+
+example.cn: all expectations met.
+```
+
+State such totals as numbers instead (`week = work + off`, `canon docs
+numbers`).
+
 ### Belief, knowledge and other words about statements
 
 A word may take a statement (`'p -> bool -> bool believes: believes that`),
@@ -280,10 +308,12 @@ qstn C: believes ann wet
 C  unknown  Ann believes that the ground is wet.
   No proof found, and no counterexample with up to 3 thing(s).
 
+1 warning: run `canon lint belief.cn`.
 belief.cn: all expectations met.
 ```
 
-An argument that turns on this difference (Ann believes the morning star is
+`canon lint` says so for every word of this kind. An argument that turns on
+this difference (Ann believes the morning star is
 bright, not that the evening star is) cannot be told in this way. Use a word
 of its own for each thing believed, or a type of claims (`'claim -> bool
 true_: is true`, `'p -> 'claim -> bool believes: believes`).

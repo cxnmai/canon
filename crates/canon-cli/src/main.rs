@@ -33,6 +33,8 @@ mod tests_deontic;
 #[cfg(test)]
 mod tests_docs;
 #[cfg(test)]
+mod tests_features;
+#[cfg(test)]
 mod tests_fixes;
 #[cfg(test)]
 mod tests_instance;

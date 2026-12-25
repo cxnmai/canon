@@ -41,10 +41,13 @@ line 6   prem Most                  The chance that a person who is a teacher vo
 line 6   prem Most:ann (80% sure)   If Ann is a teacher, then Ann votes.
 line 6   prem Most:bo (80% sure)    If Bo is a teacher, then Bo votes.
 line 8   prem Fewer                 The chance that a person who is a teacher and is retired votes is 30%.
+                                    not in the source
 line 8   prem Fewer:ann (70% sure)  If Ann is a teacher and Ann is retired, then Ann does not vote.
 line 8   prem Fewer:bo (70% sure)   If Bo is a teacher and Bo is retired, then Bo does not vote.
 line 9   prem Ann                   Ann is a teacher.
+                                    not in the source
 line 10  prem Bo                    Both Bo is a teacher and Bo is retired.
+                                    not in the source
 line 11  clm AnnVotes               Ann votes.
 line 12  clm BoAbstains             Bo does not vote.
 line 13  rfte BoVotes               Bo votes.
@@ -58,16 +61,19 @@ Together with `Ann`, that proves `votes ann`, and Adams' rule from
 ```output check --why
 AnnVotes    proved, at least 80% sure  Ann votes.
   Follows from Most:ann and Ann.
+  Not in the source: Ann.
   Not used: Fewer and Bo.
   How sure: at least 80%; each premise's doubt counts against it: Most:ann 20%.
 
 BoAbstains  proved, at least 70% sure  Bo does not vote.
   Follows from Fewer:bo and Bo.
+  Not in the source: Bo.
   Not used: Most and Ann.
   How sure: at least 70%; each premise's doubt counts against it: Fewer:bo 30%.
 
 BoVotes     refuted                    Bo votes.
   Its opposite follows from Fewer:bo and Bo.
+  Not in the source: Bo.
   For example, with every premise true:
     Ann is a teacher, is not retired, and votes.
     Bo is a teacher, is retired, and does not vote.

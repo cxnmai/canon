@@ -4,8 +4,8 @@
 //! of them alone, keeping the others, leaves a certified countermodel.
 //! Equivocation is that presumption failing on a pivot.
 
-use crate::max_domain;
 use crate::load::Word;
+use crate::max_domain;
 use canon_audit::{Outcome, countermodel};
 use canon_kernel::Term;
 use canon_logic::Logic;

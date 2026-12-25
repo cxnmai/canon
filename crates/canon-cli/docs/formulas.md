@@ -90,6 +90,8 @@ prem Same: every x. every y. x = y
 
 ```output read
 example.cn: line 2: the formula does not fix the type of `x`; write it: `x : ty.`
+  prem Same: every x. every y. x = y
+                   ^
 ```
 
 ```cn
@@ -100,6 +102,55 @@ prem Same: every x : 'person. every y : 'person. x = y
 ```output read
 line 2  prem Same  For every x, for every y, x is y.
 ```
+
+## Counting
+
+`count x. (...)` is how many things meet a condition. Compare it with a
+written-out number, using `=`, `<`, `>`, `<=` or `>=`. Like `chance x. (...)`,
+it takes its condition in brackets.
+
+```cn
+'person ann: Ann
+'person bo: Bo
+'person -> bool judge: is a judge
+'person -> bool dissents: dissents
+prem Bench: count x. (judge x) = 3
+prem Alone: count x. (judge x and dissents x) <= 1
+prem Ann: judge ann and dissents ann
+prem Bo: judge bo and dissents bo
+clm Same: ann = bo
+clm Someone: some x. judge x and not dissents x
+```
+
+```output check
+Same     proved  Ann is Bo.
+Someone  proved  There is a judge that does not dissent.
+example.cn: all expectations met.
+```
+
+The number may be at most 12. A count is not a number word: it cannot be
+added, or compared with another count or with a `num`. `canon docs limits`
+says which arguments about counts are too hard for the search.
+
+## Different things
+
+Two names may name one thing (`canon docs limits`). `distinct` says that
+all the things listed after it are different:
+
+```cn
+'person ann: Ann
+'person bo: Bo
+'person cy: Cy
+prem Diff: distinct ann bo cy
+clm Two: not (ann = cy)
+```
+
+```output read
+line 4  prem Diff  Ann, Bo and Cy are all different.
+line 5  clm Two    Ann is not Cy.
+```
+
+It is short for `not (ann = bo) and not (ann = cy) and not (bo = cy)`.
 
 ## Grouping
 
