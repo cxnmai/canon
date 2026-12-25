@@ -1067,10 +1067,14 @@ pub(crate) fn peel(t: &Term) -> Result<(Vec<(String, Term)>, Term), String> {
   Ok((chain, body))
 }
 
+/// Unnamed things, each with what it is called in English, and what is said
+/// of them.
+type Unnamed = (Vec<(Word, String)>, Term);
+
 /// The things a premise `some x. φ` says there are, each with a name of its
 /// own (`x·S` for premise `S`), what each is called in English, and `φ` of
 /// them; `None` for any other statement.
-fn unnamed(label: &str, statement: &Term) -> Result<Option<(Vec<(Word, String)>, Term)>, String> {
+fn unnamed(label: &str, statement: &Term) -> Result<Option<Unnamed>, String> {
   let e = |x: canon_kernel::KernelError| format!("{x:?}");
   let mut things = Vec::new();
   let mut body = statement.clone();
