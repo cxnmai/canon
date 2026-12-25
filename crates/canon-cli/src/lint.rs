@@ -1,14 +1,14 @@
 //! `canon lint`: problems visible without checking any goal. Each finding is
 //! certified where it claims something about models or proofs.
 
-use crate::MAX_DOMAIN;
 use crate::deductive::reading_name;
 use crate::load::{Kindof, Loaded, SERIAL, binds, is_builtin, peel};
+use crate::max_domain;
 use crate::say::{and_list, say};
 use canon_argue::{Kind, Theory};
 use canon_audit::readings::variants;
 use canon_audit::{Outcome, Premise, consistency, countermodel};
-use canon_kernel::{Term, Type, View};
+use canon_kernel::{Term, Thm, Type, View};
 use canon_logic::Logic;
 use canon_syntax::Percent;
 use std::collections::BTreeSet;
@@ -19,17 +19,45 @@ use std::collections::BTreeSet;
 pub fn contradiction(l: &Logic, premises: &[Premise]) -> Result<Option<Vec<String>>, String> {
   let stated: Vec<Term> = premises.iter().map(|p| p.statement.clone()).collect();
   let falsum = l.konst("F").map_err(|e| format!("{e:?}"))?;
-  Ok(
-    l.prove(&stated, &falsum)
-      .map_err(|e| format!("{e:?}"))?
-      .map(|th| {
-        premises
-          .iter()
-          .filter(|p| th.hyps().contains(&p.statement))
-          .map(|p| p.label.clone())
-          .collect()
-      }),
-  )
+  let Some(th) = l.prove(&stated, &falsum).map_err(|e| format!("{e:?}"))? else {
+    return Ok(None);
+  };
+  let th = trimmed(l, th)?;
+  Ok(Some(
+    premises
+      .iter()
+      .filter(|p| th.hyps().contains(&p.statement))
+      .map(|p| p.label.clone())
+      .collect(),
+  ))
+}
+
+/// The most premises a proof may use for `trimmed` to look for one too many.
+const MAX_TRIMMED: usize = 12;
+
+/// A proof of the same from fewer premises, when one that `th` rests on can
+/// be left out: the prover uses what it finds first, not the least it needs.
+pub fn trimmed(l: &Logic, mut th: Thm) -> Result<Thm, String> {
+  let mut hyps: Vec<Term> = th.hyps().to_vec();
+  if hyps.len() > MAX_TRIMMED {
+    return Ok(th);
+  }
+  let mut i = 0;
+  while i < hyps.len() {
+    let mut rest = hyps.clone();
+    rest.remove(i);
+    match l.prove(&rest, th.concl()).map_err(|e| format!("{e:?}"))? {
+      Some(shorter) => {
+        rest.retain(|h| shorter.hyps().contains(h));
+        // What came before `i` may be gone too; none of it need be tried again.
+        i = hyps[..i].iter().filter(|h| rest.contains(h)).count();
+        hyps = rest;
+        th = shorter;
+      },
+      None => i += 1,
+    }
+  }
+  Ok(th)
 }
 
 /// Whether `t` states a duty or a permission.
@@ -83,7 +111,28 @@ pub fn lint(f: &mut Loaded) -> Result<Vec<String>, String> {
   uncertain_groups(f, &mut out)?;
   after_last_goal(f, &mut out);
   unused_words(f, &mut out);
+  about_statements(f, &mut out);
   Ok(out)
+}
+
+/// Words that take a statement: Canon knows only whether a statement is true,
+/// so what holds of one truth holds of every other.
+fn about_statements(f: &Loaded, out: &mut Vec<String>) {
+  for w in &f.words {
+    let mut ty = &w.ty;
+    let mut takes = false;
+    while let Some((a, r)) = ty.dest_fun() {
+      takes |= a.is_bool();
+      ty = r;
+    }
+    if takes {
+      out.push(format!(
+        "line {}: the word `{}` takes a statement, and Canon cannot tell two true statements apart, or two false ones: \
+         what `{}` says of one holds of every other. See `canon docs limits`.",
+        w.line, w.name, w.name
+      ));
+    }
+  }
 }
 
 fn contradictions(f: &mut Loaded, out: &mut Vec<String>) -> Result<(), String> {
@@ -230,7 +279,8 @@ fn scope_escapes(f: &mut Loaded, ps: &[Premise], core: &[String]) -> Result<Vec<
         continue;
       }
       let stated: Vec<Term> = alt.iter().map(|p| p.statement.clone()).collect();
-      if let Outcome::Model(_) = consistency(&mut f.l, &stated, MAX_DOMAIN).map_err(e)? {
+      let most = max_domain(&f.l);
+      if let Outcome::Model(_) = consistency(&mut f.l, &stated, most).map_err(e)? {
         out.push(format!(
           "  The conflict depends on how {} is read: {}, it no longer conflicts: {}",
           p.label,
@@ -377,6 +427,19 @@ fn quote_words(q: &str) -> Vec<String> {
     .collect()
 }
 
+/// Whether the word at `i` belongs to a bound ("no more than 28 days", "not
+/// later than") that the formula says with a comparison.
+fn bounds(words: &[String], i: usize, ops: &BTreeSet<String>) -> bool {
+  matches!(words[i].as_str(), "no" | "not")
+    && words.get(i + 1).is_some_and(|w| {
+      matches!(
+        w.as_str(),
+        "more" | "less" | "fewer" | "later" | "earlier" | "longer" | "older" | "younger" | "over" | "under"
+      )
+    })
+    && (ops.contains("num_le") || ops.contains("num_lt"))
+}
+
 /// Source quotes the formula visibly fails to match: the quote negates,
 /// generalizes, says "some" or states a condition, and the formula has no
 /// operator that could say it; or the quote hedges and the statement is a
@@ -387,16 +450,29 @@ fn quotes(f: &Loaded, out: &mut Vec<String>) -> Result<(), String> {
     let Some(q) = &e.source else { continue };
     let (head, formula) = match &e.kind {
       Kindof::Premise { label, statement, .. } => (format!("prem {label}"), statement),
-      Kindof::Defeasible(i) if i.kind == Kind::Rule => (format!("rule {}", i.label), &i.statement),
-      Kindof::Defeasible(i) => (format!("obj {}", i.label), &i.statement),
-      Kindof::Unless(x, _) => (format!("unl {}", x.rule), &x.statement),
+      Kindof::Defeasible(i, _) if i.kind == Kind::Rule => (format!("rule {}", i.label), &i.statement),
+      Kindof::Defeasible(i, _) => (format!("obj {}", i.label), &i.statement),
+      Kindof::Unless(x, ..) => (format!("unl {}", x.rule), &x.statement),
       Kindof::Goal(g) => (format!("{} {}", g.expect.keyword(), g.label), &g.claim),
       Kindof::Def { .. } | Kindof::Prefer { .. } => continue,
     };
     let words = quote_words(q);
     let ops = operators(&f.l, &f.l.unlift(formula))?;
+    let mut free = BTreeSet::new();
+    formula.free_vars(&mut free);
+    // What the words of the formula say themselves needs no operator
+    // ("begins to exist" for a word that means that).
+    let said: Vec<String> = free
+      .iter()
+      .filter_map(|(n, _)| f.glosses.0.get(&**n))
+      .flat_map(|g| quote_words(g))
+      .collect();
     let norm = normative(formula);
-    if !norm && let Some(w) = words.iter().find(|w| NORMS.contains(&w.as_str())) {
+    if !norm
+      && let Some(w) = words
+        .iter()
+        .find(|w| NORMS.contains(&w.as_str()) && !said.contains(w))
+    {
       out.push(format!(
         "line {}: {head}: the source says \"{w}\", but the formula has no `ought` or `may`. Compare them with `canon read`.",
         e.line
@@ -404,7 +480,16 @@ fn quotes(f: &Loaded, out: &mut Vec<String>) -> Result<(), String> {
     }
     let has = |set: &[&str]| set.iter().all(|o| ops.contains(*o));
     for cue in &CUES {
-      let Some(w) = words.iter().find(|w| cue.words.contains(&w.as_str())) else {
+      // `unl` itself says "unless".
+      if matches!(e.kind, Kindof::Unless(..)) && cue.needs == ["imp"] {
+        continue;
+      }
+      let Some(w) = words
+        .iter()
+        .enumerate()
+        .find(|(i, w)| cue.words.contains(&w.as_str()) && !said.contains(w) && !bounds(&words, *i, &ops))
+        .map(|(_, w)| w)
+      else {
         continue;
       };
       if !has(cue.needs) && !cue.alt.iter().any(|a| has(a)) {
@@ -414,10 +499,12 @@ fn quotes(f: &Loaded, out: &mut Vec<String>) -> Result<(), String> {
         ));
       }
     }
-    if matches!(e.kind, Kindof::Premise { .. })
+    // A confidence or a chance says how sure the statement is.
+    if matches!(e.kind, Kindof::Premise { confidence: None, .. })
+      && !f.l.uses_chances(&f.l.unlift(formula))
       && let Some(w) = words
         .iter()
-        .find(|w| HEDGES.contains(&w.as_str()) && !(norm && matches!(w.as_str(), "may" | "should")))
+        .find(|w| HEDGES.contains(&w.as_str()) && !said.contains(w) && !(norm && matches!(w.as_str(), "may" | "should")))
     {
       out.push(format!(
         "line {}: {head}: the source hedges (\"{w}\"), but it is stated as a plain premise. If it can be wrong, make it a `rule`.",
@@ -437,7 +524,7 @@ fn new_words(f: &Loaded, out: &mut Vec<String>) {
     for before in &f.entries[..i] {
       match &before.kind {
         Kindof::Premise { statement, .. } => f.l.unlift(statement).free_vars(&mut theirs),
-        Kindof::Defeasible(it) => it.statement.free_vars(&mut theirs),
+        Kindof::Defeasible(it, _) => it.statement.free_vars(&mut theirs),
         _ => {},
       }
     }
@@ -446,7 +533,7 @@ fn new_words(f: &Loaded, out: &mut Vec<String>) {
     let covered = |ty: &Type| {
       f.entries[..i].iter().any(|before| match &before.kind {
         Kindof::Premise { statement, .. } => binds(&f.l.unlift(statement), ty),
-        Kindof::Defeasible(it) => binds(&it.statement, ty),
+        Kindof::Defeasible(it, _) => binds(&it.statement, ty),
         _ => false,
       })
     };
@@ -562,9 +649,9 @@ fn after_last_goal(f: &Loaded, out: &mut Vec<String>) {
     let what = match &e.kind {
       Kindof::Premise { label, .. } if crate::load::applied(label) => continue,
       Kindof::Premise { label, .. } => format!("prem {label}"),
-      Kindof::Defeasible(i) if i.kind == Kind::Rule => format!("rule {}", i.label),
-      Kindof::Defeasible(i) => format!("obj {}", i.label),
-      Kindof::Unless(x, _) => format!("unl {}", x.rule),
+      Kindof::Defeasible(i, _) if i.kind == Kind::Rule => format!("rule {}", i.label),
+      Kindof::Defeasible(i, _) => format!("obj {}", i.label),
+      Kindof::Unless(x, ..) => format!("unl {}", x.rule),
       Kindof::Prefer { stronger, weaker } => format!("pref {stronger} over {weaker}"),
       Kindof::Def { .. } | Kindof::Goal(_) => continue,
     };
@@ -581,8 +668,8 @@ fn unused_words(f: &Loaded, out: &mut Vec<String>) {
     match &e.kind {
       Kindof::Def { rhs, .. } => rhs.free_vars(&mut used),
       Kindof::Premise { statement, .. } => statement.free_vars(&mut used),
-      Kindof::Defeasible(i) => i.statement.free_vars(&mut used),
-      Kindof::Unless(x, _) => x.statement.free_vars(&mut used),
+      Kindof::Defeasible(i, _) => i.statement.free_vars(&mut used),
+      Kindof::Unless(x, ..) => x.statement.free_vars(&mut used),
       Kindof::Goal(g) => g.claim.free_vars(&mut used),
       Kindof::Prefer { .. } => {},
     }
@@ -592,7 +679,7 @@ fn unused_words(f: &Loaded, out: &mut Vec<String>) {
     a.free_vars(&mut used);
   }
   for w in &f.words {
-    if !used.iter().any(|(n, _)| **n == w.name) {
+    if !w.shared && !used.iter().any(|(n, _)| **n == w.name) {
       out.push(format!("line {}: the word `{}` is never used.", w.line, w.name));
     }
   }
@@ -603,7 +690,7 @@ fn unused_words(f: &Loaded, out: &mut Vec<String>) {
 fn dead_exceptions(f: &mut Loaded, out: &mut Vec<String>) -> Result<(), String> {
   let err = |e: canon_logic::LogicError| format!("{e:?}");
   for e in &f.entries {
-    let Kindof::Unless(x, vars) = &e.kind else { continue };
+    let Kindof::Unless(x, vars, _) = &e.kind else { continue };
     let not = f.l.konst("not").map_err(err)?;
     let negated = Term::comb(&not, &x.statement).map_err(|e| format!("{e:?}"))?;
     if f.l.prove(&[], &negated).map_err(err)?.is_some() {
@@ -611,7 +698,7 @@ fn dead_exceptions(f: &mut Loaded, out: &mut Vec<String>) -> Result<(), String> 
       continue;
     }
     let Some(rule) = f.entries.iter().find_map(|r| match &r.kind {
-      Kindof::Defeasible(i) if i.label == x.rule => Some(&i.statement),
+      Kindof::Defeasible(i, _) if i.label == x.rule => Some(&i.statement),
       _ => None,
     }) else {
       continue;
@@ -732,13 +819,13 @@ fn dead_rules(f: &mut Loaded, out: &mut Vec<String>) -> Result<(), String> {
     if via_objection {
       continue;
     }
-    let Outcome::Model(_) = countermodel(l, &base, &target, MAX_DOMAIN).map_err(|e| format!("{e:?}"))? else {
+    let Outcome::Model(_) = countermodel(l, &base, &target, max_domain(l)).map_err(|e| format!("{e:?}"))? else {
       continue;
     };
     let line = f
       .entries
       .iter()
-      .find(|e| matches!(&e.kind, Kindof::Defeasible(i) if i.label == rule.label))
+      .find(|e| matches!(&e.kind, Kindof::Defeasible(i, _) if i.label == rule.label))
       .map_or(0, |e| e.line);
     let mut msg = format!(
       "line {line}: rule {} can never apply: nothing stated establishes its condition (certified: everything stated holds in a model where it fails).",

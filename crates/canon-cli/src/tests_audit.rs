@@ -14,17 +14,17 @@ const MOTHER: &str = "'person ann: Ann\n'person -> 'person mother: the mother of
   prem K: every x. kind (mother x)\nclm C: kind (mother ann)\nclm D: kind ann\n";
 
 #[test]
-fn a_function_into_a_sort_does_not_abort_the_check() {
+fn a_function_into_a_sort_has_counterexamples() {
   let (_, out) = run(MOTHER, false);
   assert!(out.contains("C  proved"), "{out}");
-  assert!(out.contains("D  unknown"), "{out}");
+  assert!(out.contains("D  does not follow"), "{out}");
 }
 
 #[test]
-fn a_function_into_a_sort_does_not_abort_a_proof_report() {
+fn a_function_into_a_sort_gets_a_proof_report() {
   let (_, out) = run(MOTHER, true);
   assert!(
-    out.contains("C  proved") && out.contains("K: undecided") && out.contains("D  unknown") && out.contains("search was possible"),
+    out.contains("C  proved") && out.contains("K: needed") && out.contains("D  does not follow"),
     "{out}"
   );
 }

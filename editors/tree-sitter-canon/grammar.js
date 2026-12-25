@@ -26,7 +26,12 @@ module.exports = grammar({
 
     comment: (_) => token(seq("--", /[^\n]*/)),
 
-    _statement: ($) => choice($.declaration, $.definition, $.premise, $.goal, $.rule, $.objection, $.exception, $.preference),
+    _statement: ($) => choice($.use, $.declaration, $.definition, $.premise, $.goal, $.rule, $.objection, $.exception, $.preference),
+
+    // `use words.cn`, `use words.cn: citizen, voter`
+    use: ($) => seq("use", field("file", $.path), optional(seq(":", commaSep1(field("word", $.identifier))))),
+
+    path: (_) => token(prec(1, /[^\s:"]+\.cn/)),
 
     // `'person -> bool citizen: is a citizen`, `rain: it rains`
     declaration: ($) => seq(optional(field("type", $._type)), field("name", $.identifier), optional(seq(":", repeat1(field("meaning", $.meaning))))),
@@ -49,11 +54,11 @@ module.exports = grammar({
         optional($.quote),
       ),
 
-    rule: ($) => seq("rule", field("label", $.label), ":", field("formula", $.formula), optional($.quote)),
+    rule: ($) => seq("rule", field("label", $.label), optional($.readings), ":", field("formula", $.formula), optional($.quote)),
 
     objection: ($) => seq("obj", field("label", $.label), ":", field("formula", $.formula), optional($.quote)),
 
-    exception: ($) => seq("unl", field("rule", $.label), ":", field("formula", $.formula), optional($.quote)),
+    exception: ($) => seq("unl", field("rule", choice($.label, $.identifier)), ":", field("formula", $.formula), optional($.quote)),
 
     preference: ($) => seq("pref", field("stronger", $.label), "over", field("weaker", $.label)),
 
@@ -91,6 +96,7 @@ module.exports = grammar({
         ">",
         ">=",
         "+",
+        "-",
         "*",
       ),
 
@@ -98,7 +104,7 @@ module.exports = grammar({
     binder: ($) =>
       prec.dynamic(
         1,
-        seq(field("quantifier", choice("every", "some", "chance", "\\")), field("variable", $.identifier), optional(seq(":", field("type", $._type))), "."),
+        seq(field("quantifier", choice("every", "some", "count", "chance", "\\")), repeat1(field("variable", $.identifier)), optional(seq(":", field("type", $._type))), "."),
       ),
 
     parenthesized: ($) => seq("(", optional($.formula), ")"),
@@ -109,7 +115,7 @@ module.exports = grammar({
 
     type_variable: (_) => /'[\p{L}_][\p{L}\p{N}_]*/,
 
-    primitive_type: (_) => choice("bool", "num"),
+    primitive_type: (_) => choice("bool", "num", "time"),
 
     label: (_) => /\p{Lu}[\p{L}\p{N}_]*/,
 

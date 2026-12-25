@@ -30,6 +30,21 @@ const DEFS: [(&str, &str); 7] = [
   ),
 ];
 
+/// Number facts already derived, by the statement they come from, and what
+/// was found of the comparisons in a problem.
+#[derive(Default)]
+pub(crate) struct Numeric {
+  facts: std::collections::BTreeMap<Term, Vec<Thm>>,
+  settled: Vec<Settled>,
+}
+
+struct Settled {
+  facts: Vec<Thm>,
+  atoms: Vec<Term>,
+  goal: Option<Term>,
+  lemmas: Vec<Thm>,
+}
+
 impl Logic {
   pub(crate) fn num_ty() -> R<Type> {
     Ok(Type::app("num", Vec::new())?)
@@ -125,6 +140,7 @@ impl Logic {
     }
     for (sym, c, prec, assoc) in [
       ("+", "num_add", 65, Assoc::Left),
+      ("-", canon_syntax::MINUS, 65, Assoc::Left),
       ("*", "num_mul", 70, Assoc::Left),
       ("<", "num_lt", 40, Assoc::None),
       ("<=", "num_le", 40, Assoc::None),
@@ -744,6 +760,63 @@ impl Logic {
     }
   }
 
+  /// What `facts` say of the comparisons in a problem and of each other. The
+  /// questions of one file share most of this, so it is remembered.
+  fn settled_comparisons(&self, facts: &[Thm], premises: &[Term], g2: &Term) -> R<Vec<Thm>> {
+    const REMEMBERED: usize = 64;
+    let atoms = self.comparisons(premises, g2)?;
+    let own = self.is_comparison(g2).then(|| g2.clone());
+    let same = |a: &Thm, b: &Thm| a.concl() == b.concl() && a.hyps() == b.hyps();
+    if let Some(s) = self
+      .numeric
+      .borrow()
+      .settled
+      .iter()
+      .find(|s| s.atoms == atoms && s.goal == own && s.facts.len() == facts.len() && s.facts.iter().zip(facts).all(|(a, b)| same(a, b)))
+    {
+      return Ok(s.lemmas.clone());
+    }
+    let key = atoms.clone();
+    let mut extra: Vec<Thm> = Vec::new();
+    let mut open = Vec::new();
+    for a in atoms {
+      let not_a = Term::comb(&self.konst("not")?, &a)?;
+      match self
+        .lin_prove(facts, &a)?
+        .map_or_else(|| self.lin_prove(facts, &not_a), |th| Ok(Some(th)))?
+      {
+        Some(th) => extra.push(th),
+        None => open.push(a),
+      }
+    }
+    if self.is_comparison(g2) {
+      open.push(g2.clone());
+    }
+    extra.extend(self.lin_lemmas(facts, &open)?);
+    // Lemmas about a binder's generic instance hold for every value of it.
+    let extra: Vec<Thm> = extra
+      .into_iter()
+      .map(|th| {
+        let mut vs = std::collections::BTreeSet::new();
+        th.concl().free_vars(&mut vs);
+        vs.into_iter()
+          .filter(|(n, _)| &**n == GENERIC)
+          .try_fold(th, |th, (n, ty)| self.generalize(&Term::free(&n, ty)?, &th))
+      })
+      .collect::<R<_>>()?;
+    let known = &mut self.numeric.borrow_mut().settled;
+    if known.len() == REMEMBERED {
+      known.remove(0);
+    }
+    known.push(Settled {
+      facts: facts.to_vec(),
+      atoms: key,
+      goal: own,
+      lemmas: extra.clone(),
+    });
+    Ok(extra)
+  }
+
   /// `prove` with arithmetic: a premise `w = e` (or `e = w`) whose `e`
   /// computes gives the word `w` its value; every premise and the goal then
   /// have known words replaced and closed arithmetic computed before the
@@ -795,53 +868,34 @@ impl Logic {
     let g2 = rhs(&gconv);
     let mut facts = Vec::new();
     for s in &simplified {
-      self.lin_facts(&thy.assume(s)?, &mut facts)?;
+      if let Some(known) = self.numeric.borrow().facts.get(s) {
+        facts.extend(known.iter().cloned());
+        continue;
+      }
+      let mut own = Vec::new();
+      self.lin_facts(&thy.assume(s)?, &mut own)?;
+      facts.extend(own.iter().cloned());
+      self.numeric.borrow_mut().facts.insert(s.clone(), own);
     }
     for th in &given {
       self.lin_facts(th, &mut facts)?;
     }
     let found = if matches!(g2.view(), View::Const(c, _) if &**c == "T") {
       Some(self.truth().clone())
-    } else if let Some(f) = self.lin_refute(&facts)? {
+    } else if let Some(f) = self.lin_refute_whole(&facts)? {
       Some(self.contr(&g2, &f)?)
     } else if let Some(th) = self.lin_prove(&facts, &g2)? {
       Some(th)
     } else {
       // Settle the comparisons inside the formulas first (their instances
       // at the problem's words under a binder), then search logically.
-      let mut extra: Vec<Thm> = Vec::new();
-      let mut open = Vec::new();
-      for a in self.comparisons(&simplified, &g2)? {
-        let not_a = Term::comb(&self.konst("not")?, &a)?;
-        match self
-          .lin_prove(&facts, &a)?
-          .map_or_else(|| self.lin_prove(&facts, &not_a), |th| Ok(Some(th)))?
-        {
-          Some(th) => extra.push(th),
-          None => open.push(a),
-        }
-      }
-      if self.is_comparison(&g2) {
-        open.push(g2.clone());
-      }
-      extra.extend(self.lin_lemmas(&facts, &open)?);
-      // Lemmas about a binder's generic instance hold for every value of it.
-      let extra: Vec<Thm> = extra
-        .into_iter()
-        .map(|th| {
-          let mut vs = std::collections::BTreeSet::new();
-          th.concl().free_vars(&mut vs);
-          vs.into_iter()
-            .filter(|(n, _)| &**n == GENERIC)
-            .try_fold(th, |th, (n, ty)| self.generalize(&Term::free(&n, ty)?, &th))
-        })
-        .collect::<R<_>>()?;
+      let extra = self.settled_comparisons(&facts, &simplified, &g2)?;
       if extra.is_empty() && simplified == premises && &g2 == goal {
-        return self.prove_logic(premises, goal);
+        return self.search(premises, goal);
       }
       let mut with = simplified.clone();
       with.extend(extra.iter().map(|th| th.concl().clone()));
-      match self.prove_logic(&with, &g2)? {
+      match self.search(&with, &g2)? {
         Some(mut th) => {
           for x in &extra {
             if th.hyps().contains(x.concl()) {

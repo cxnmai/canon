@@ -46,6 +46,9 @@ The line under the rows names the premise whose reading decides. Dana's
 citizenship follows only if the rule was meant strictly. A reading name is one word, and belongs to one label.
 A premise with no reading in brackets holds under every reading.
 
+A `rule` takes readings in the same way (`canon docs rules`): `rule Fly
+[Broad]: ...` and `rule Fly [Narrow]: ...`.
+
 ## Several ambiguous premises
 
 Each label with readings varies independently. A goal is checked under every
@@ -185,7 +188,9 @@ unless the first was meant the other way round:
 ```output check --why --fix example.cn
 Star  does not follow  There is some q such that for every p, p admires q.
   Why:
-    Every premise can be true while it is false (`--proof` shows such a model).
+    Every premise can be true while it is false, for example if:
+      Thing #1 admires thing #1.
+      Thing #2 admires thing #2.
   Fix:
     It would also follow if a premise were read differently:
       ~ All with its quantifiers in the other order: There is some q' such that for every p, p admires q'.

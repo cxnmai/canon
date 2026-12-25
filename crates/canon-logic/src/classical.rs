@@ -144,7 +144,7 @@ impl Logic {
 
   /// For `t = (every x. body)` over a finite type with values `v0 … v(n-1)`:
   /// `⊢ t = body[v0] and … and body[v(n-1)]`; for `?`, the disjunction.
-  fn quant_conv(&self, t: &Term, lam: &Term, forall: bool) -> R<Thm> {
+  pub(crate) fn quant_conv(&self, t: &Term, lam: &Term, forall: bool) -> R<Thm> {
     let thy = &self.thy;
     let View::Abs(_, ty) = lam.view() else {
       return shape("quant_conv: not an abstraction");
@@ -199,6 +199,48 @@ impl Logic {
     Ok(thy.deduct_antisym(&from_rhs, &to_rhs)?) // ⊢ t = rhs
   }
 
+  /// `eval` of `a op b` that stops at the first operand that settles it: a
+  /// count may be easy to show one way and out of reach the other.
+  fn eval_either_way(&self, t: &Term, op: &str, a: &Term, b: &Term) -> R<Thm> {
+    let thy = &self.thy;
+    let truth = |th: &Thm| matches!(th.concl().dest_eq().expect("equation").1.view(), View::Const(n, _) if &**n == "T");
+    // What each operand must be to settle the whole.
+    let (wa, wb) = match op {
+      "and" => (false, false),
+      "or" => (true, true),
+      _ => (false, true),
+    };
+    let ta = self.eval(a);
+    if let Ok(ta) = &ta
+      && truth(ta) == wa
+    {
+      return if op == "and" {
+        let f = self.mp(&self.not_elim(&self.eqf_elim(ta)?)?, &self.conjunct1(&thy.assume(t)?)?)?;
+        self.eqf_intro(&self.refute(t, &f)?)
+      } else if op == "or" {
+        self.eqt_intro(&self.disj1(&self.eqt_elim(ta)?, b)?)
+      } else {
+        let f = self.mp(&self.not_elim(&self.eqf_elim(ta)?)?, &thy.assume(a)?)?;
+        self.eqt_intro(&self.disch(a, &self.contr(b, &f)?)?)
+      };
+    }
+    let tb = self.eval(b)?;
+    if truth(&tb) == wb {
+      return match op {
+        "and" => {
+          let f = self.mp(&self.not_elim(&self.eqf_elim(&tb)?)?, &self.conjunct2(&thy.assume(t)?)?)?;
+          self.eqf_intro(&self.refute(t, &f)?)
+        },
+        "or" => self.eqt_intro(&self.disj2(a, &self.eqt_elim(&tb)?)?),
+        _ => self.eqt_intro(&self.disch(a, &self.eqt_elim(&tb)?)?),
+      };
+    }
+    let ta = ta?;
+    let head = self.konst(op)?;
+    let step = thy.mk_comb(&self.ap_term(&head, &ta)?, &tb)?;
+    Ok(thy.trans(&step, &self.bin_table(op, truth(&ta), truth(&tb))?)?)
+  }
+
   /// Evaluate a closed term over finite types to a canonical value: returns
   /// `⊢ t = v` with `v` one of `T`, `F` or a constructor of an enumerated type.
   /// Handles `~`, ` and `, ` or `, ` => `, `=` (on bool and enumerated types),
@@ -212,6 +254,9 @@ impl Logic {
     if self.nums.is_some()
       && let Some(th) = self.eval_num(t)?
     {
+      return Ok(th);
+    }
+    if let Some(th) = self.eval_enum_if(t)? {
       return Ok(th);
     }
     let hb = self.head_beta(t)?;
@@ -231,6 +276,9 @@ impl Logic {
       return shape("eval: not a closed term over finite types");
     };
     let rhs = |th: &Thm| th.concl().dest_eq().expect("equation").1.clone();
+    if let Some(th) = self.eval_count(t)? {
+      return Ok(th);
+    }
     if self.user_definition(name).is_some() {
       // A user-defined head: unfold (and beta-reduce), then evaluate.
       let e = self.expand(t)?;
@@ -243,6 +291,7 @@ impl Logic {
         let step = self.ap_term(head, &ta)?;
         Ok(thy.trans(&step, &self.not_table(truth(&ta))?)?)
       },
+      (op @ ("and" | "or" | "imp"), [a, b]) if self.counted_things() > 0 => self.eval_either_way(t, op, a, b),
       (op @ ("and" | "or" | "imp" | "="), [a, b]) if a.ty().is_bool() => {
         let (ta, tb) = (self.eval(a)?, self.eval(b)?);
         let step = thy.mk_comb(&self.ap_term(head, &ta)?, &tb)?;
@@ -258,6 +307,9 @@ impl Logic {
           self.eqf_intro(&self.distinct(&ci, &cj)?)?
         };
         Ok(thy.trans(&step, &table)?)
+      },
+      ("forall" | "exists", [lam]) if self.nums.is_some() && matches!(lam.view(), View::Abs(_, ty) if *ty == Self::num_ty()?) => {
+        self.eval_over_numbers(t)
       },
       (q @ ("forall" | "exists"), [lam]) if matches!(lam.view(), View::Abs(..)) => {
         let conv = self.quant_conv(t, lam, q == "forall")?;

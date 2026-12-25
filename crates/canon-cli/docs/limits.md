@@ -7,25 +7,6 @@ claims more than Canon found.
 
 ## What you cannot say
 
-### Quantifying over numbers
-
-`every` and `some` range over things, not numbers. Number words and
-arithmetic work in premises and claims, but not under a quantifier:
-
-```cn error
-num n: a number
-prem P: every k : num. k = k
-clm C: n = n
-```
-
-```output check number_quantifier.cn
-number_quantifier.cn: line 2: premise `P` quantifies over numbers (`every`/`some` over a `num`), which is not supported yet
-```
-
-State what you need about each number word instead (`canon docs numbers`).
-A fact about every person's age is a rule over the people (`every p. ...`
-with `age p` inside), not over the numbers.
-
 ### Chances inside `every` and `some`
 
 A chance is how often something happens among the cases. It cannot sit
@@ -58,7 +39,9 @@ prem P: b because a
 ```
 
 ```output check because.cn
-because.cn: line 3: unknown name because; free variables are written (because : ty)
+because.cn: line 3: `because` is no word of the formula language; a reason is a premise of its own, and what it supports a goal
+  prem P: b because a
+            ^
 ```
 
 ## What Canon assumes unless told
@@ -82,6 +65,7 @@ Different  does not follow  Ann is not Bo.
   Every premise can be true while it is false, for example if:
     Here Ann and Bo are the same.
     Ann is tall.
+  No counterexample was found in which different names are different things.
 
 Same       does not follow  Ann is Bo.
   Every premise can be true while it is false, for example if:
@@ -94,7 +78,9 @@ same.cn: all expectations met.
 
 The counterexample to `Different` is a situation where Ann and Bo are one
 person. If the premises tell them apart (say `not tall bo`), Canon proves
-they differ. When it matters, state `prem Apart: not (ann = bo)`.
+they differ. Canon looks first for a counterexample that keeps the names
+apart, and shows one that does not only when it finds no other, as here.
+When it matters, state `prem Apart: distinct ann bo`.
 
 ### Facts may differ in a situation where every duty is met
 
@@ -134,36 +120,30 @@ not make `a` and `b` exclusive among the cases. State
 
 ## Where the search runs out
 
-### Model search: up to three things per type
+### Model search: three things per type, or a few more
 
 To say that a claim does not follow, Canon looks for a situation where the
-premises hold and the claim fails, with up to 3 things of each type. A
-counterexample found is certified. When none is found, the verdict is
-`unknown`, and the row says what was searched. It means: not proved, and
-nothing refutes it among situations that small. It does not mean the claim
-fails. Here both claims fail only in situations with four people:
+premises hold and the claim fails, with up to 3 things of each type, and up
+to 5 in a file with few words and no numbers. A counterexample found is
+certified. When none is found, the verdict is `unknown`, and the row says
+what was searched. It means: not proved, and nothing refutes it among
+situations that small. It does not mean the claim fails. Here the claim
+fails only where there are endlessly many people, since each has a parent
+and no one is their own ancestor:
 
 ```cn
-'person -> bool a: is a
-'person -> bool b: is b
-'person -> bool c: is c
-'person -> bool d: is d
-prem P1: some p. a p and not b p and not c p and not d p
-prem P2: some p. b p and not a p and not c p and not d p
-prem P3: some p. c p and not a p and not b p and not d p
-prem P4: some p. d p and not a p and not b p and not c p
-qstn Q: not (every p. a p or b p or c p or d p)
-qstn R: some p. a p and b p
+'person -> 'person -> bool above: is an ancestor of
+prem Parent: every p. some q. above q p
+prem Self: every p. not above p p
+prem Chain: every p q r. above p q and above q r => above p r
+qstn Child: every p. some q. above p q
 ```
 
-```output check --why four.cn
-Q  unknown  It is not the case that every person is a, is b, is c, or is d.
-  No proof found, and no counterexample with up to 3 thing(s).
+```output check --why endless.cn
+Child  unknown  For every p, there is some q such that p is an ancestor of q.
+  No proof found, and no counterexample with up to 5 thing(s).
 
-R  unknown  Some person that is a is b.
-  No proof found, and no counterexample with up to 3 thing(s).
-
-four.cn: all expectations met.
+endless.cn: all expectations met.
 ```
 
 Name the things your argument is about, and keep the number of different
@@ -190,31 +170,27 @@ C  unknown  The x is 7.
 square.cn: all expectations met.
 ```
 
-### Whole numbers and fractions
+### Statements about every number
 
-Canon reasons about sums and comparisons of number words as if they could be
-fractions, and adds some whole-number reasoning on top. Some claims that
-need whole numbers are not proved:
+There are endlessly many numbers, so Canon settles a statement about every
+or some number by proof alone. It tries the numbers the argument speaks of,
+and does not reason by counting up from 0:
 
 ```cn
-num x: the x
-num y: the y
-prem P: 2 * x + 2 * y = 7
-qstn C: x = 0
+def even := \n : num. some k : num. n = 2 * k
+def odd := \n : num. some k : num. n = 2 * k + 1
+qstn All: every n : num. even n or odd n
 ```
 
-```output check --why parity.cn
-C  unknown  The x is 0.
+```output check --why numbers.cn
+All  unknown  every n. even n or odd n
   No proof found, and no counterexample; numbers were only tried at some values, not all.
 
-parity.cn: all expectations met.
+numbers.cn: all expectations met.
 ```
 
-No whole numbers satisfy `P`, so every claim follows from it; Canon does not
-see that here. Some such cases are seen (from `3 * x = 1`, Canon proves any claim about
-`x`), but `canon lint` does not report those premises as contradictory. If a claim
-about numbers looks too easy to prove, check that the premises can hold
-together by working a case by hand.
+A number that is even and odd at once is refuted, though (`canon docs
+numbers`): `unknown` here says only that no proof was found.
 
 ### Very large products
 
@@ -236,29 +212,82 @@ C  unknown  The x is 0.
 large.cn: all expectations met.
 ```
 
-### Functions into a type of things
+### Functions of numbers or of functions
 
-A word of type `'person -> 'person` (a function giving a thing, like "the
-boss of") can be used in premises, but the model search cannot handle it:
-a claim that does not follow comes out `unknown`, not `does not follow`.
+A word may take things and statements and give a thing, a number or a
+statement (`'person -> 'person boss: the boss of`). Canon also reads a word
+that takes a number (`num -> bool`), and proves what follows from premises
+about it, but the model search cannot handle it: a claim that does not
+follow comes out `unknown`, not `does not follow`.
 
 ```cn
-'person ann: Ann
-'person -> 'person boss: the boss of
-'person -> bool tall: is tall
-prem P: tall ann or tall (boss ann)
-qstn C: tall (boss ann)
+num n: the bill
+num -> bool lucky: is a lucky number
+prem P: lucky n
+qstn C: lucky 7
 ```
 
 ```output check --why function.cn
-C  unknown  The boss of (Ann) is tall.
-  No proof found, and no counterexample search was possible: boss has a type the search cannot handle (a function into a sort).
+C  unknown  7 is a lucky number.
+  No proof found, and no counterexample search was possible: lucky has a type the search cannot handle (a function of numbers or of functions).
 
 function.cn: all expectations met.
 ```
 
-Use a relation instead: `'person -> 'person -> bool boss: is the boss of`,
-and say who the boss is.
+### Counting things in groups
+
+Canon proves what follows from a few things being counted: that two of them
+are the same, or that one is left over. For example, among three days,
+if two are workdays then exactly one is left over:
+
+```cn
+'day -> bool work: is a workday
+prem Week: count x. (work x or not work x) = 3
+prem Work: count x. (work x) = 2
+qstn Off: count x. (not work x) = 1
+```
+
+```output check --why
+Off  proved  There is exactly 1 day that is not a workday.
+  Follows from Week and Work.
+
+example.cn: all expectations met.
+```
+
+Larger counts can exceed the search bounds. State such totals as numbers instead (`week = work + off`, `canon docs
+numbers`).
+
+### Belief, knowledge and other words about statements
+
+A word may take a statement (`'p -> bool -> bool believes: believes that`),
+and Canon reads `believes ann rain` as "Ann believes that it rains". To
+Canon a statement is only true or false, so any two true statements are the
+same statement. It never shows that someone believes one truth and not
+another:
+
+```cn
+'p ann: Ann
+'p -> bool -> bool believes: believes that
+rain: it rains
+wet: the ground is wet
+prem R: rain and wet
+prem A: believes ann rain
+qstn C: believes ann wet
+```
+
+```output check --why belief.cn
+C  unknown  Ann believes that the ground is wet.
+  No proof found, and no counterexample with up to 5 thing(s).
+
+1 warning: run `canon lint belief.cn`.
+belief.cn: all expectations met.
+```
+
+`canon lint` says so for every word of this kind. An argument that turns on
+this difference (Ann believes the morning star is
+bright, not that the evening star is) cannot be told in this way. Use a word
+of its own for each thing believed, or a type of claims (`'claim -> bool
+true_: is true`, `'p -> 'claim -> bool believes: believes`).
 
 ## Where the rules reach
 
@@ -275,31 +304,40 @@ A goal is checked under every combination of readings of the premises above
 it. More than 16 combinations is an error that asks you to pick readings on
 the goal: `qstn Q [A0, A1, A2]: ...` (`canon docs readings`).
 
-### Exceptions with a variable reach only named things
+### Rules reach only the things the file speaks of
 
-`unl Fly: penguin p` defeats the rule for each thing the file names. A thing
-no word names is out of reach, so a rule with such an exception supports
-nothing about it:
+A rule that can be defeated is weighed for each thing the file names, and
+for a thing a premise says there is (`some p. ...`). One it only counts, or
+mentions inside a larger statement, is out of reach:
 
 ```cn
+'person ann: Ann
 'person -> bool bird: is a bird
 'person -> bool penguin: is a penguin
 'person -> bool flies: flies
 rule Fly: every p. bird p => flies p
 unl Fly: penguin p
-prem B: some p. bird p and not penguin p
+prem Ann: bird ann and penguin ann
+prem Others: count p. (bird p and not penguin p) >= 2
 qstn Q: some p. flies p
 ```
 
 ```output check --why instances.cn
 Q  unsupported  Some person flies.
-  Unsupported: nothing stated supports it; its opposite is not accepted either.
+  Unsupported: every line of support is taken out; its opposite is not accepted either.
+  Lines of support: via Fly, for Ann: taken out by the exception to Fly, for Ann (Ann is a penguin).
+  Not used: Others.
 
-1 warning: run `canon lint instances.cn`.
 instances.cn: all expectations met.
 ```
 
-Name the thing the premise is about (`'person ann: Ann`, `bird ann`).
+Name the thing the premise is about, or say that there is one (`some p.
+bird p and not penguin p`). The same goes for a rule that other statements
+contradict for some thing. Such a rule is weighed for at most 64 things (or
+pairs of things); with more, it is weighed as a whole, and one
+counterexample defeats it for all.
+An exception that names a variable needs separate instances. If more
+than 1024 would be needed for one rule, Canon reports an error.
 
 ### Confidence and weighed goals
 

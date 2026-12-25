@@ -9,6 +9,7 @@
 (comment) @comment
 
 [
+  "use"
   "def"
   "prem"
   "clm"
@@ -25,6 +26,7 @@
 [
   "every"
   "some"
+  "count"
 ] @keyword.control
 
 [
@@ -49,6 +51,7 @@
   ">"
   ">="
   "+"
+  "-"
   "*"
   "->"
   "\\"
@@ -73,6 +76,8 @@
 
 (declaration name: (identifier) @function)
 (definition name: (identifier) @function)
+(use word: (identifier) @function)
+(exception rule: (identifier) @function)
 (binder variable: (identifier) @variable.parameter)
 
 (type_variable) @type
@@ -81,6 +86,7 @@
 [
   (meaning)
   (quote)
+  (path)
 ] @string
 
 [

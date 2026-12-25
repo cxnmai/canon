@@ -80,7 +80,7 @@ qstn Children: every p. some q. parent p q
 
 ```output check --why
 Children  unknown  For every p, there is some q such that p is a parent of q.
-  No proof found, and no counterexample with up to 3 thing(s).
+  No proof found, and no counterexample with up to 5 thing(s).
 
 example.cn: all expectations met.
 ```
@@ -91,9 +91,9 @@ can still all be true in an endless line of ancestors, and the claim is
 false in some of them. Canon could not find that, and it could not prove the claim.
 `unknown` means exactly this: look further, or add a premise.
 
-A word of type `'person -> 'person` (a function into a type of things) is
-the other reason. Canon still proves what follows, but it cannot search for
-counterexamples (see `canon docs limits`).
+A word that takes numbers (`num -> bool`) is the other reason. Canon still
+proves what follows, but it cannot search for counterexamples (see
+`canon docs limits`).
 
 ## When the premises contradict each other
 
@@ -226,6 +226,36 @@ g1.cn: some expectations failed.
 The exit status is 0 when every goal meets its expectation, 1 when some
 goal does not, and 2 when the file cannot be read or has an error. Warnings
 do not change it.
+
+## Verdicts for programs
+
+`canon check --json FILE` prints the same results as one JSON object: each
+goal with its verdict, whether it met its expectation, the premises it
+rests on and the counterexample. The exit status is the same, and a file
+that does not load gives an object with an `error`. The format is marked
+`unstable`: it may change while Canon is young.
+
+## What a revision changed
+
+`canon diff OLD NEW` compares two versions of an argument. It matches lines
+by label and lists those added, removed and changed; then the goals whose
+verdict moved, and the changed line that moved it (the one that, put back
+as it was, brings the old verdict back):
+
+```text
+Lines:
+  ~ prem Rain: rain or snow
+      was: prem Rain: rain
+Verdicts:
+  Wet: proved -> does not follow, because of Rain
+```
+
+A change in confidence, a conditional proof or a contradiction warning
+can change the displayed verdict even when both versions say `proved`.
+Canon tries undoing up to 24 changed lines per verdict.
+
+The exit status is 0 when no verdict moved, 1 when one did, and 2 when a
+file cannot be read.
 
 ## See also
 

@@ -10,7 +10,8 @@
 //! No postulate is ever used, so a proof found here needs no classical logic.
 //!
 //! Formulas that are not connectives (atoms, including quantified formulas)
-//! are opaque. A bound on the non-invertible choices guards the search.
+//! are opaque. Bounds on the non-invertible choices and on the sequents looked
+//! at guard the search.
 
 use crate::{Logic, R};
 use canon_kernel::{Term, Thm, View};
@@ -19,6 +20,11 @@ use canon_kernel::{Term, Thm, View};
 /// Invertible steps each shrink the problem, so they are not counted: a long
 /// chain of modus ponens or a wide conjunction is a long proof, not a deep search.
 const MAX_DEPTH: usize = 64;
+
+/// Sequents looked at per problem. The rules can double the problem at every
+/// disjunction and nested implication, so a few formulas could otherwise
+/// keep the search busy for minutes.
+const MAX_SEQUENTS: usize = 4_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Form<'a> {
@@ -57,16 +63,18 @@ fn form(t: &Term) -> Form<'_> {
 
 impl Logic {
   /// A proof of `goal` from the context theorems, in intuitionistic
-  /// propositional logic over opaque atoms, or `None`.
+  /// propositional logic over opaque atoms, or `None` (none exists, or the
+  /// search ran out of `MAX_SEQUENTS`).
   pub fn prove_intuitionistic(&self, ctx: &[Thm], goal: &Term) -> R<Option<Thm>> {
-    self.ij(ctx.to_vec(), goal, 0)
+    self.ij(ctx.to_vec(), goal, 0, &mut { MAX_SEQUENTS })
   }
 
-  fn ij(&self, mut ctx: Vec<Thm>, goal: &Term, depth: usize) -> R<Option<Thm>> {
+  fn ij(&self, mut ctx: Vec<Thm>, goal: &Term, depth: usize, budget: &mut usize) -> R<Option<Thm>> {
     let thy = &self.thy;
-    if depth > MAX_DEPTH {
+    if depth > MAX_DEPTH || *budget == 0 {
       return Ok(None);
     }
+    *budget -= 1;
     // Axioms.
     if let Some(th) = ctx.iter().find(|th| th.concl() == goal) {
       return Ok(Some(th.clone()));
@@ -96,7 +104,7 @@ impl Logic {
       if let Some(rep) = replacement {
         ctx.remove(i);
         ctx.extend(rep);
-        return self.ij(ctx, goal, depth);
+        return self.ij(ctx, goal, depth, budget);
       }
     }
     // Invertible left rule for disjunction: both branches must succeed.
@@ -108,12 +116,12 @@ impl Logic {
       let Form::Or(a, b) = form(th.concl()) else { unreachable!() };
       let mut left = ctx.clone();
       left.push(thy.assume(a)?);
-      let Some(l) = self.ij(left, goal, depth)? else {
+      let Some(l) = self.ij(left, goal, depth, budget)? else {
         return Ok(None);
       };
       let mut right = ctx;
       right.push(thy.assume(b)?);
-      let Some(r) = self.ij(right, goal, depth)? else {
+      let Some(r) = self.ij(right, goal, depth, budget)? else {
         return Ok(None);
       };
       return Ok(Some(self.disj_cases(&th, &l, &r)?));
@@ -121,17 +129,17 @@ impl Logic {
     // Invertible right rules.
     match form(goal) {
       Form::And(a, b) => {
-        let Some(x) = self.ij(ctx.clone(), a, depth)? else {
+        let Some(x) = self.ij(ctx.clone(), a, depth, budget)? else {
           return Ok(None);
         };
-        let Some(y) = self.ij(ctx, b, depth)? else {
+        let Some(y) = self.ij(ctx, b, depth, budget)? else {
           return Ok(None);
         };
         return Ok(Some(self.conj(&x, &y)?));
       },
       Form::Imp(a, b) => {
         ctx.push(thy.assume(a)?);
-        return Ok(match self.ij(ctx, b, depth)? {
+        return Ok(match self.ij(ctx, b, depth, budget)? {
           Some(th) => Some(self.disch(a, &th)?),
           None => None,
         });
@@ -139,7 +147,7 @@ impl Logic {
       Form::Not(a) => {
         ctx.push(thy.assume(a)?);
         let f = self.konst("F")?;
-        return Ok(match self.ij(ctx, &f, depth)? {
+        return Ok(match self.ij(ctx, &f, depth, budget)? {
           Some(th) => Some(self.not_intro(&self.disch(a, &th)?)?),
           None => None,
         });
@@ -147,11 +155,11 @@ impl Logic {
       Form::Iff(a, b) => {
         let mut c1 = ctx.clone();
         c1.push(thy.assume(a)?);
-        let Some(ab) = self.ij(c1, b, depth)? else {
+        let Some(ab) = self.ij(c1, b, depth, budget)? else {
           return Ok(None);
         };
         ctx.push(thy.assume(b)?);
-        let Some(ba) = self.ij(ctx, a, depth)? else {
+        let Some(ba) = self.ij(ctx, a, depth, budget)? else {
           return Ok(None);
         };
         return Ok(Some(thy.deduct_antisym(&ba, &ab)?));
@@ -194,15 +202,15 @@ impl Logic {
       if let Some(rep) = replacement {
         ctx.remove(i);
         ctx.extend(rep);
-        return self.ij(ctx, goal, depth);
+        return self.ij(ctx, goal, depth, budget);
       }
     }
     // Non-invertible: right disjunction.
     if let Form::Or(a, b) = form(goal) {
-      if let Some(th) = self.ij(ctx.clone(), a, depth + 1)? {
+      if let Some(th) = self.ij(ctx.clone(), a, depth + 1, budget)? {
         return Ok(Some(self.disj1(&th, b)?));
       }
-      if let Some(th) = self.ij(ctx.clone(), b, depth + 1)? {
+      if let Some(th) = self.ij(ctx.clone(), b, depth + 1, budget)? {
         return Ok(Some(self.disj2(a, &th)?));
       }
     }
@@ -220,13 +228,13 @@ impl Logic {
       let mut sub = rest.clone();
       sub.push(d_imp_b);
       sub.push(thy.assume(c)?);
-      let Some(td) = self.ij(sub, d, depth + 1)? else {
+      let Some(td) = self.ij(sub, d, depth + 1, budget)? else {
         continue;
       };
       let tb = self.mp(&th, &self.disch(c, &td)?)?;
       let mut cont = rest;
       cont.push(tb);
-      if let Some(res) = self.ij(cont, goal, depth + 1)? {
+      if let Some(res) = self.ij(cont, goal, depth + 1, budget)? {
         return Ok(Some(res));
       }
     }

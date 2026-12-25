@@ -16,6 +16,10 @@
             "named": false
           },
           {
+            "type": "count",
+            "named": false
+          },
+          {
             "type": "every",
             "named": false
           },
@@ -52,7 +56,7 @@
         ]
       },
       "variable": {
-        "multiple": false,
+        "multiple": true,
         "required": true,
         "types": [
           {
@@ -174,6 +178,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
           {
             "type": "label",
             "named": true
@@ -498,11 +506,15 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
         {
           "type": "quote",
+          "named": true
+        },
+        {
+          "type": "readings",
           "named": true
         }
       ]
@@ -548,8 +560,38 @@
         {
           "type": "rule",
           "named": true
+        },
+        {
+          "type": "use",
+          "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "use",
+    "named": true,
+    "fields": {
+      "file": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "path",
+            "named": true
+          }
+        ]
+      },
+      "word": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -570,6 +612,10 @@
   },
   {
     "type": ",",
+    "named": false
+  },
+  {
+    "type": "-",
     "named": false
   },
   {
@@ -650,6 +696,10 @@
     "extra": true
   },
   {
+    "type": "count",
+    "named": false
+  },
+  {
     "type": "def",
     "named": false
   },
@@ -710,6 +760,10 @@
     "named": false
   },
   {
+    "type": "path",
+    "named": true
+  },
+  {
     "type": "percentage",
     "named": true
   },
@@ -742,11 +796,19 @@
     "named": false
   },
   {
+    "type": "time",
+    "named": false
+  },
+  {
     "type": "type_variable",
     "named": true
   },
   {
     "type": "unl",
+    "named": false
+  },
+  {
+    "type": "use",
     "named": false
   }
 ]

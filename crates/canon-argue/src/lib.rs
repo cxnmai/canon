@@ -221,10 +221,10 @@ fn arguments_for(
         let mut premises = strict.to_vec();
         premises.extend(kept.iter().map(|&i| atoms[i].clone()));
         let th = match attacked {
-          None => l.prove(&premises, goal).map_err(logic_err)?,
+          None => l.prove_again(&premises, goal).map_err(logic_err)?,
           Some(a) => {
             premises.push(atoms[a].clone());
-            match l.prove(&premises, &falsum).map_err(logic_err)? {
+            match l.prove_again(&premises, &falsum).map_err(logic_err)? {
               Some(th) => Some(
                 l.not_intro(&l.disch(&atoms[a], &th).map_err(logic_err)?)
                   .map_err(logic_err)?,
@@ -268,7 +268,11 @@ fn arguments_for(
   for (s, th) in found {
     let mut premises = strict.to_vec();
     premises.extend(s.iter().map(|&i| atoms[i].clone()));
-    if l.prove(&premises, &falsum).map_err(logic_err)?.is_none() {
+    if l
+      .prove_again(&premises, &falsum)
+      .map_err(logic_err)?
+      .is_none()
+    {
       consistent.push((s, th));
     }
   }
@@ -496,8 +500,12 @@ pub fn assess(l: &Logic, th: &Theory, claim: &Term) -> Result<Assessment, ArgueE
   for n in &nodes {
     todo.extend(n.s.iter().copied());
   }
-  // Every item gets its attackers, so "undefeated" is known for all of them.
-  todo.extend(0..th.items.len());
+  // Which exceptions are settled depends on which items are undefeated, so
+  // then every item gets its attackers; otherwise only what bears on the
+  // claim does.
+  if !th.exceptions.is_empty() {
+    todo.extend(0..th.items.len());
+  }
   let mut processed = BTreeSet::new();
   while let Some(a) = todo.pop_front() {
     if !processed.insert(a) {
@@ -562,7 +570,7 @@ pub fn assess(l: &Logic, th: &Theory, claim: &Term) -> Result<Assessment, ArgueE
         continue;
       }
       if l
-        .prove(&premises, &ex.statement)
+        .prove_again(&premises, &ex.statement)
         .map_err(logic_err)?
         .is_some()
       {
@@ -578,7 +586,7 @@ pub fn assess(l: &Logic, th: &Theory, claim: &Term) -> Result<Assessment, ArgueE
         continue;
       }
       match l
-        .prove(&premises, &neg(&ex.statement)?)
+        .prove_again(&premises, &neg(&ex.statement)?)
         .map_err(logic_err)?
       {
         Some(p) => {

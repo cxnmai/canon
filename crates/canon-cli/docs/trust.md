@@ -142,10 +142,10 @@ clm C: chance (not a) = 70%
 ```
 
 ```output check --proof chance.cn
-C  proved  The chance that it is not the case that it rains is 70%.
+C  proved  The chance that it does not rain is 70%.
   Claim: chance (not a) = 70%
   Rests on: R.
-  Not used: C.
+  Not used: Chances.
   Undeclared assumptions: none.
   Postulates: EXCLUDED_MIDDLE, INFINITY, SELECT.
   Declared premises consistent: certified model with 0 element(s): cell·0 := 7; cell·1 := 3.
@@ -163,14 +163,14 @@ classical logic already accepts.
 
 Two premises are built in, and appear when a file needs them:
 
-- `D`, in a file that uses `ought`, `may` or `always`: the case's duties can
+- `Duties`, in a file that uses `ought`, `may` or `always`: the case's duties can
   all be met together. This is what makes duties that cannot be met
   together contradict each other (`canon docs duties`).
-- `C`, in a file that uses chances: chances are shares of the cases there
+- `Chances`, in a file that uses chances: chances are shares of the cases there
   are (`canon docs chances`). The chance proof above lists it as `Not
   used: C`: a proof does not always need it.
 
-They are listed with your premises when a proof rests on them, as `D` does
+They are listed with your premises when a proof rests on them, as `Duties` does
 here:
 
 ```cn
@@ -182,13 +182,13 @@ clm Can: may paid
 ```output check --proof duty.cn
 Can  proved  It is permitted that the bill is paid.
   Claim: may paid
-  Rests on: D, Pay.
+  Rests on: Duties, Pay.
   Not used: none.
   Undeclared assumptions: none.
   Postulates: none.
   Definitions used: may_at, ought_at.
   Declared premises consistent: certified model with 1 element(s): actual := situation·1·0; ideal := {(situation·1·0, situation·1·0)}; paid := {situation·1·0}.
-  D: needed, even given every other declared premise; certified countermodel with 1 element(s): actual := situation·1·0; ideal := {}; paid := {}.
+  Duties: needed, even given every other declared premise; certified countermodel with 1 element(s): actual := situation·1·0; ideal := {}; paid := {}.
   Pay: needed, even given every other declared premise; certified countermodel with 1 element(s): actual := situation·1·0; ideal := {(situation·1·0, situation·1·0)}; paid := {}.
   Minimal: yes, and unique among the declared premises (every premise it rests on is needed).
 

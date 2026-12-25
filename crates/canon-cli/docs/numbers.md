@@ -20,9 +20,8 @@ prem Before: review + 2 <= deadline
 clm ReviewBy: review <= 2032
 ```
 
-The operations are `+` and `*`, and the comparisons are `=`, `<`, `<=`, `>`
-and `>=`. There is no subtraction: write `review + 2 <= deadline`, not
-`deadline - review >= 2`. Numbers compare as numbers: `<=` is "at most", `>`
+The operations are `+`, `*` and `-`, and the comparisons are `=`, `<`, `<=`,
+`>` and `>=`. Numbers compare as numbers: `<=` is "at most", `>`
 is "more than".
 
 ```output check example.cn
@@ -31,6 +30,44 @@ Early     refuted  The deadline year is less than 2034.
 ReviewBy  proved   The review year is at most 2032.
 example.cn: all expectations met.
 ```
+
+## Subtraction
+
+No number is below 0, so `a - b` says something only when `b` is at most
+`a`. The premises above have to give that, or the line is an error:
+
+```cn
+num budget: the budget
+num spent: the spending
+prem Within: spent <= budget
+prem Left: budget - spent >= 40
+prem Budget: budget = 100
+clm Most: spent <= 60
+```
+
+```output read
+line 3  prem Within  The spending is at most the budget.
+line 4  prem Left    40 plus the spending is at most the budget.
+line 5  prem Budget  The budget is 100.
+line 6  clm Most     The spending is at most 60.
+```
+
+`read` shows how Canon takes it: what is taken away is added to the other
+side. A condition that comes first on the same line counts too: `every p.
+age p >= 18 => age p - 18 <= 5`.
+
+```cn error
+num budget: the budget
+num spent: the spending
+prem Left: budget - spent >= 40
+```
+
+```output read
+example.cn: line 3: premise `Left` takes away more than there may be: `-` needs `spent <= budget` here, and the premises above do not give it; state it, like `prem Enough: spent <= budget`
+```
+
+`-` goes in a comparison in a premise, a rule or a goal. It cannot stand in a
+definition, a duty, a chance or a count.
 
 ## Values from premises
 
@@ -54,7 +91,7 @@ arithmetic alone. Canon then computes with that value, so `18 <= age dana`
 is proved:
 
 ```output check --why example.cn
-Adult  proved  The age of (Dana) is at least 18.
+Adult  proved  The age of Dana is at least 18.
   Follows from Age.
   Not used: Pile.
 
@@ -96,39 +133,113 @@ The comparisons can come from rules too (`every c. listed c => notice =
 60`). A product `x * y`, or `age p` for a person that is not named, counts
 as one unknown unless premises give it a value.
 
-## Limits
+## Every number
 
-Canon's number reasoning is not complete for whole numbers. It knows that
-`x < y` means `x + 1 <= y`, and that `0 < x` means `1 <= x`. A case split
-such as "0 or 1" below is beyond it. When Canon has no proof and no
-counterexample, the verdict is `unknown`, and says how the search went:
+`every n : num.` and `some n : num.` speak of all whole numbers. The type is
+written out unless a word fixes it:
 
 ```cn
-num x: the number of guests
-num y: the number of seats
-prem Total: x + y = 1
-qstn Either: x = 0 or x = 1
+'item lamp: the lamp
+'item -> num price: the price of
+'item -> bool dear: is dear
+prem Dear: every x : 'item. every n : num. price x = n and n > 10 => dear x
+prem Lamp: price lamp = 12
+clm C: dear lamp
+clm Least: some n : num. every m : num. n <= m
+rfte Most: every n : num. n > price lamp
 ```
 
-```output check --why example.cn
-Either  unknown  Either the number of guests is 0 or the number of guests is 1.
-  No proof found, and no counterexample; numbers were only tried at some values, not all.
+```output check --why
+C      proved   The lamp is dear.
+  Follows from Dear and Lamp.
+
+Least  proved   There is some n such that for every m, n is at most m.
+  Follows from no premise at all: it is true by logic alone.
+  Not used: Dear and Lamp.
+
+Most   refuted  For every n, the price of the lamp is less than n.
+  Its opposite follows from no premise at all: the claim is false by logic alone.
+  For example, with every premise true:
+    The lamp is dear.
 
 example.cn: all expectations met.
 ```
 
-"Only tried at some values" is the sampling note. Canon cannot try every
-number. A word a premise fixes takes that value. Any other is tried at the
-values that solve the equations, and at values near the numbers the file
+Definitions about numbers work too, so parity can be said and used:
+
+```cn
+def even := \n : num. some k : num. n = 2 * k
+def odd := \n : num. some k : num. n = 2 * k + 1
+num left: the left pile
+num right: the right pile
+prem Left: odd left
+prem Right: odd right
+clm Both: even (left + right)
+rfte Same: left = right
+```
+
+```output check --why
+Both  proved           even(the left pile plus the right pile).
+  Follows from Left and Right.
+
+Same  does not follow  The left pile is the right pile.
+  Every premise can be true while it is false, for example if:
+    The left pile is 1.
+    The right pile is 3.
+
+example.cn: all expectations met.
+```
+
+## Limits
+
+Numbers are whole, and Canon uses that: `x < y` means `x + 1 <= y`, and
+twice a number is never odd:
+
+```cn
+num x: the number of pairs
+num y: the number of shoes
+prem Pairs: 2 * x = y
+clm Odd: not (y = 5)
+```
+
+```output check --why
+Odd  proved  The number of shoes is not 5.
+  Follows from Pairs.
+
+example.cn: all expectations met.
+```
+
+The method does not find everything that follows. When Canon has no proof
+and no counterexample, the verdict is `unknown`, and says how the search
+went. "Only tried at some values" is the sampling note. Canon cannot try
+every number. A word a premise fixes takes that value. Any other is tried at
+the values that solve the equations, and at values near the numbers the file
 mentions. So `does not follow` always comes with a counterexample you can
 check, but `unknown` means only "not found". Do not read it as "false".
 
-A premise that no whole number satisfies, such as `2 * x = 1`, is not
-always recognised as a contradiction. A conclusion proved from it says
-nothing, and `lint` may not warn. Write numbers so that every premise has a
-solution.
+## The bound that is missing
 
-Statements cannot yet quantify over numbers: there is no `every n : num.`.
+When a claim fails for want of a number, `--fix` looks for the weakest
+single bound that makes it follow. For chances it counts in whole percents:
+
+```cn
+'person ann: Ann
+'person -> num age: the age of
+'person -> bool votes: may vote
+prem Rule: every p. age p >= 18 => votes p
+rfte C: votes ann
+```
+
+```output check --fix
+C  does not follow  Ann may vote.
+  It would follow with one more bound, the weakest that does it, for example:
+    + The age of Ann is at least 18.
+
+example.cn: all expectations met.
+```
+
+A bound that gives the claim by itself, or that contradicts the premises, is
+not offered.
 
 ## What a proof rests on
 
@@ -172,7 +283,7 @@ about things (`age dana`). It is checked, not just found.
 
 ## See also
 
-- `canon docs words`: declaring `num` words
+- `canon docs words`: declaring `num` words, and `time`
 - `canon docs formulas`: `+`, `*` and the comparisons
 - `canon docs chances`: probabilities are numbers too
 - `canon docs trust`: what a proof guarantees

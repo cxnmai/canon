@@ -140,14 +140,21 @@ fn failed_duty_claims_get_missing_premises_like_plain_claims() {
     clm G: ought prevented famine\n";
   let (_, out) = run(src, flags(false, true, false));
   assert!(out.contains("It would follow with one more premise"), "{out}");
-  assert!(out.contains("does not cost something comparable"), "{out}");
+  assert!(out.contains("does not cost anything comparable"), "{out}");
 }
 
 #[test]
 fn a_countermodel_says_when_two_names_are_the_same_thing() {
-  let src = "'p you: you\n'p vio: the violinist\n'p -> bool dep: depends on the other\nprem A: dep you\nclm C: not dep vio\n";
-  let (_, out) = run(src, flags(true, false, false));
+  let words = "'p you: you\n'p vio: the violinist\n'p -> bool dep: depends on the other\nprem A: dep you\n";
+  // Shown only when no counterexample keeps the names apart.
+  let (_, out) = run(&format!("{words}clm C: not dep vio\n"), flags(true, false, false));
+  assert!(!out.contains("are the same"), "{out}");
+  let (_, out) = run(&format!("{words}clm C: not (you = vio)\n"), flags(true, false, false));
   assert!(out.contains("are the same"), "{out}");
+  assert!(
+    out.contains("No counterexample was found in which different names are different things"),
+    "{out}"
+  );
 }
 
 #[test]

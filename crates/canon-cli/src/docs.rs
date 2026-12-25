@@ -100,7 +100,7 @@ pub const TOPICS: &[Topic] = &[
     group: WRITING,
     summary: "presumptions, exceptions, objections and preferences",
     text: page!("rules"),
-    examples: &["presumably", "debate", "design"],
+    examples: &["presumably", "debate", "design", "schemes"],
   },
   Topic {
     slug: "numbers",
@@ -174,6 +174,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
   example!("presumably"),
   example!("rates"),
   example!("readings"),
+  example!("schemes"),
   example!("triage"),
 ];
 

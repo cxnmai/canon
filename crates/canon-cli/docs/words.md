@@ -23,7 +23,7 @@ prem Number: limit <= age eli
 line 9   prem Statement  It is raining.
 line 10  prem Property   Both Dana is a citizen and Dana does not vote.
 line 11  prem Relation   Dana is a parent of Eli.
-line 12  prem Number     The voting age is at most the age of (Eli).
+line 12  prem Number     The voting age is at most the age of Eli.
 ```
 
 ## Declaring a word
@@ -42,6 +42,7 @@ The type says what kind of word it is:
 | `'person -> bool` | a property of such things | `'person -> bool voter: votes` |
 | `'person -> 'person -> bool` | a relation between two | `... parent: is a parent of` |
 | `num` | a whole number | `num limit: the voting age` |
+| `time` | a moment | `time coup: the coup` |
 | `'person -> num` | a number for each thing | `... age: the age of` |
 
 A statement can leave out its type: `raining: it is raining` means
@@ -70,11 +71,61 @@ An arrow chain ending in `bool` is a property or relation, as many
 arguments as arrows. It can take any kind of thing: `'person -> 'drug ->
 bool prescribed: is prescribed`.
 
+The first argument is the subject of the sentence. Mark with `_` where the
+others go; without a mark, a second one goes at the end:
+
+```cn
+'person ann: Ann
+'person bo: Bo
+'thing book: the book
+'person -> 'thing -> 'person -> bool gives: gives _ to _
+'person -> 'person -> bool calls: calls _ back
+prem Gift: gives ann book bo
+prem Call: not calls bo ann
+```
+
+```output read
+line 6  prem Gift  Ann gives the book to Bo.
+line 7  prem Call  Bo does not call Ann back.
+```
+
 ## Numbers
 
 `num` is a whole number: 0, 1, 2, and so on. A word of type `'person ->
 num` gives one for each person, written `age dana`. Numbers have their own
 page: `canon docs numbers`.
+
+## Times
+
+`time` is a moment. Times are compared with `<` ("is before"), `<=`, `>`
+and `>=`, and they are in a line: of two different times, one is before the
+other. Canon assumes nothing else about them, such as a first time, a last
+one, or a time between any two.
+
+```cn
+time plot: the plot
+time coup: the coup
+time trial: the trial
+prem First: plot < coup
+prem Then: coup < trial
+clm Order: plot < trial
+rfte Between: some t : time. coup < t and t < trial
+```
+
+```output check --why
+Order    proved           The plot is before the trial.
+  Follows from First and Then.
+
+Between  does not follow  There is some t such that both the coup is before t and t is before the trial.
+  Every premise can be true while it is false, for example if:
+    In order of time: the plot, the coup, the trial.
+
+example.cn: all expectations met.
+```
+
+A word can give a time for each thing: `'person -> time born: the birth of`,
+then `born ann < born bo`. Times are not numbers: they cannot be added, or
+compared with a `num`.
 
 ## What a meaning does
 
@@ -124,12 +175,43 @@ line 3  prem Rule  Dana a voter.
 relation has no meaning, Canon prints it as written, `voter(Dana)`: still
 exact, but not for a reader.
 
+## A second form, after `|`
+
+Canon works out the other forms of a meaning itself: `does not vote` from
+`votes`, `Ann and Bo vote` from `Ann votes`. Where its guess is not good
+English, write the form after `|`:
+
+- after a verb phrase or a sentence, how it is **denied**: `votes |
+  abstains`;
+- after a name, `they`, for a name of **several things**: `the famine deaths
+  | they`.
+
+```cn
+'person bo: Bo
+'group deaths: the famine deaths | they
+'person -> bool voter: votes | abstains
+'group -> bool foreseen: was foreseen
+won: the vote was won | the vote was lost
+prem Bo: not voter bo
+prem Deaths: foreseen deaths
+prem Lost: not won
+```
+
+```output read
+line 6  prem Bo      Bo abstains.
+line 7  prem Deaths  The famine deaths were foreseen.
+line 8  prem Lost    The vote was lost.
+```
+
+This changes only what Canon prints. `not voter bo` is still the denial of
+`voter bo`, whatever the two forms say, so write forms that are opposites.
+
 ## Names
 
 - **Words** start with a lowercase letter: `dana`, `citizen`, `raining`.
 - **Labels** start with a capital letter: `Rule`, `Citizen`. They name
   premises and goals (`canon docs goals`).
-- The keywords `def`, `prem`, `clm`, `rfte`, `qstn`, `rule`, `unl`, `obj`
+- The keywords `use`, `def`, `prem`, `clm`, `rfte`, `qstn`, `rule`, `unl`, `obj`
   and `pref` cannot be word names.
 - Every name is declared once. A second `dana` is an error:
 
@@ -144,6 +226,26 @@ example.cn: line 2: `dana` is already declared
 
 Canon tells a word from a label by the capital letter, so a statement with a
 forgotten keyword (`Rule: ...`) is an error and not a new word.
+
+## Words from another file
+
+`use words.cn` takes the words and definitions of another file, as if they
+were written in place of the line. Name the ones you want after a colon to
+take only those:
+
+```cn fragment
+use words.cn
+use law.cn: citizen, voter
+```
+
+The file is looked up from the folder of the file that uses it. Its premises
+and goals stay behind; the exceptions of a definition (`canon docs rules`)
+come with it. A definition needs the words it is made of, so when you name
+one, name those too, or Canon says which are missing. A name that is
+declared twice is an error, unless both come from the same line of the same
+file.
+
+`canon lint` reports an unused word only if you named it.
 
 ## Comments
 

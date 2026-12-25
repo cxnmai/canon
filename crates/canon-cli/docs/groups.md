@@ -41,14 +41,17 @@ line 6   prem Most                  The chance that a person who is a teacher vo
 line 6   prem Most:ann (80% sure)   If Ann is a teacher, then Ann votes.
 line 6   prem Most:bo (80% sure)    If Bo is a teacher, then Bo votes.
 line 8   prem Fewer                 The chance that a person who is a teacher and is retired votes is 30%.
+                                    not in the source
 line 8   prem Fewer:ann (70% sure)  If Ann is a teacher and Ann is retired, then Ann does not vote.
 line 8   prem Fewer:bo (70% sure)   If Bo is a teacher and Bo is retired, then Bo does not vote.
 line 9   prem Ann                   Ann is a teacher.
+                                    not in the source
 line 10  prem Bo                    Both Bo is a teacher and Bo is retired.
+                                    not in the source
 line 11  clm AnnVotes               Ann votes.
 line 12  clm BoAbstains             Bo does not vote.
 line 13  rfte BoVotes               Bo votes.
-built in: prem C: chances are shares of the cases there are, and there are some.
+built in: prem Chances: chances are shares of the cases there are, and there are some.
 ```
 
 `Most:ann` is 80% sure and says "if Ann is a teacher, then Ann votes".
@@ -58,16 +61,19 @@ Together with `Ann`, that proves `votes ann`, and Adams' rule from
 ```output check --why
 AnnVotes    proved, at least 80% sure  Ann votes.
   Follows from Most:ann and Ann.
+  Not in the source: Ann.
   Not used: Fewer and Bo.
   How sure: at least 80%; each premise's doubt counts against it: Most:ann 20%.
 
 BoAbstains  proved, at least 70% sure  Bo does not vote.
   Follows from Fewer:bo and Bo.
+  Not in the source: Bo.
   Not used: Most and Ann.
   How sure: at least 70%; each premise's doubt counts against it: Fewer:bo 30%.
 
 BoVotes     refuted                    Bo votes.
   Its opposite follows from Fewer:bo and Bo.
+  Not in the source: Bo.
   For example, with every premise true:
     Ann is a teacher, is not retired, and votes.
     Bo is a teacher, is retired, and does not vote.
@@ -174,6 +180,40 @@ example.cn: all expectations met.
 `After` the file says he is retired, and the narrower rate takes over.
 Likewise, if a premise has two readings, a goal is checked under each, and
 a rate may apply under one reading and not the other.
+
+A group is narrower too when the premises say so. Nothing in "smokes
+heavily" contains "smokes", but `In` does the same work:
+
+```cn
+'person ann: Ann
+'person bo: Bo
+'person -> bool smoker: smokes
+'person -> bool heavy: smokes heavily
+'person -> bool ill: falls ill
+prem In: every x. heavy x => smoker x
+prem Most: chance x. (ill x given smoker x) = 30%
+prem Heavy: chance x. (ill x given heavy x) = 70%
+prem Ann: heavy ann
+prem Bo: smoker bo
+clm AnnIll: ill ann
+rfte BoIll: ill bo
+```
+
+```output check --why
+AnnIll  proved, at least 70% sure  Ann falls ill.
+  Follows from Heavy:ann and Ann.
+  Not used: In, Most and Bo.
+  How sure: at least 70%; each premise's doubt counts against it: Heavy:ann 30%.
+
+BoIll   refuted                    Bo falls ill.
+  Its opposite follows from Most:bo and Bo.
+  For example, with every premise true:
+    Ann smokes, smokes heavily, and falls ill.
+    Bo smokes, does not smoke heavily, and does not fall ill.
+
+1 warning: run `canon lint example.cn`.
+example.cn: all expectations met.
+```
 
 The narrower rate replaces the broader one even when it decides nothing,
 at exactly 50%. Then nothing follows either way:

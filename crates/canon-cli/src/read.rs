@@ -1,7 +1,7 @@
 //! `canon read`: what Canon understood. Every statement in English, beside
 //! the source's own words when quoted. Runs no prover.
 
-use crate::load::{CASES, Kindof, Loaded, SERIAL};
+use crate::load::{CASES, Kindof, Loaded, SERIAL, TIMES};
 use crate::say::say;
 use crate::style::{Paint, Style, pad, visible_len};
 use std::fmt::Write;
@@ -17,7 +17,12 @@ pub fn read(f: &Loaded, style: Style, out: &mut String) {
       style.paint(tail, Paint::Dim)
     )
   };
-  let rows: Vec<(usize, String, String, Option<&str>)> = f
+  let under = |reading: &Option<String>| {
+    reading
+      .as_ref()
+      .map_or(String::new(), |r| format!(" [{r}]"))
+  };
+  let rows: Vec<(usize, String, String, Option<&str>, bool)> = f
     .entries
     .iter()
     .filter(|e| !matches!(&e.kind, Kindof::Premise { label, .. } if f.builtin(label)))
@@ -33,18 +38,21 @@ pub fn read(f: &Loaded, style: Style, out: &mut String) {
           head(
             "prem",
             label,
-            &reading
-              .as_ref()
-              .map_or(String::new(), |r| format!(" [{r}]")),
+            &under(reading),
             &confidence.map_or(String::new(), |c| format!(" ({} sure)", c.text())),
           ),
           say(&f.l, &f.glosses, statement),
         ),
-        Kindof::Defeasible(i) => (
-          head(if i.kind == canon_argue::Kind::Rule { "rule" } else { "obj" }, &i.label, "", ""),
+        Kindof::Defeasible(i, reading) => (
+          head(
+            if i.kind == canon_argue::Kind::Rule { "rule" } else { "obj" },
+            &i.label,
+            &under(reading),
+            "",
+          ),
           say(&f.l, &f.glosses, &i.statement),
         ),
-        Kindof::Unless(x, _) => (head("unl", &x.rule, "", ""), say(&f.l, &f.glosses, &x.statement)),
+        Kindof::Unless(x, _, reading) => (head("unl", &x.rule, &under(reading), ""), say(&f.l, &f.glosses, &x.statement)),
         Kindof::Prefer { stronger, weaker } => (
           style.paint("pref", Paint::Keyword),
           format!("{stronger} wins over {weaker} when they conflict."),
@@ -58,7 +66,7 @@ pub fn read(f: &Loaded, style: Style, out: &mut String) {
           say(&f.l, &f.glosses, &g.claim),
         ),
       };
-      (e.line, head, said, e.source.as_deref())
+      (e.line, head, said, e.source.as_deref(), f.supplied(e))
     })
     .collect();
   let line_w = rows
@@ -67,14 +75,25 @@ pub fn read(f: &Loaded, style: Style, out: &mut String) {
     .max()
     .unwrap_or(0);
   let head_w = rows.iter().map(|r| visible_len(&r.1)).max().unwrap_or(0);
-  for (line, head, said, source) in rows {
+  for (line, head, said, source, supplied) in rows {
     let num = style.paint(&format!("line {line:<line_w$}"), Paint::Dim);
     writeln!(out, "{num}  {}  {said}", pad(&head, head_w)).ok();
+    let indent = 5 + line_w + 2 + head_w + 2;
+    if supplied {
+      writeln!(out, "{:indent$}{}", "", style.paint("not in the source", Paint::Dim)).ok();
+    }
     if let Some(s) = source {
-      let indent = 5 + line_w + 2 + head_w + 2;
       let quote = style.paint(&format!("\"{s}\""), Paint::Quote);
       writeln!(out, "{:indent$}{} {quote}", "", style.paint("source:", Paint::Dim)).ok();
     }
+  }
+  if f
+    .entries
+    .iter()
+    .any(|e| matches!(&e.kind, Kindof::Premise { label, .. } if label == TIMES))
+  {
+    let s = "built in: times are in a line: of two different times, one is before the other.";
+    writeln!(out, "{}", style.paint(s, Paint::Dim)).ok();
   }
   if f.l.deontic().is_some() {
     let s = format!("built in: prem {SERIAL}: the case's duties can all be met together.");

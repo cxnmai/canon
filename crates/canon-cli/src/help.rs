@@ -7,7 +7,8 @@ use std::process::ExitCode;
 /// Printed on misuse, to standard error.
 pub const USAGE: &str = "usage: canon read FILE
        canon lint FILE
-       canon check [--why] [--fix] [--questions] [--proof] [--all] FILE
+       canon check [--why] [--fix] [--questions] [--proof] [--all] [--json] FILE
+       canon diff OLD NEW
        canon docs [TOPIC]
        canon help [COMMAND]
 ";
@@ -20,6 +21,7 @@ Commands:
   read FILE      what Canon understood: every statement in English
   lint FILE      problems visible without checking any goal
   check FILE     one line per goal with its verdict
+  diff OLD NEW   what changed between two versions of an argument
   docs [TOPIC]   the Canon language: a guide and reference
   help [COMMAND] this text, or a command's options
 
@@ -59,7 +61,7 @@ read or has an error. `canon check` also says how many warnings there are.
 
 const CHECK: &str = "canon check: one line per goal with its verdict
 
-Usage: canon check [--why] [--fix] [--questions] [--proof] [--all] FILE
+Usage: canon check [--why] [--fix] [--questions] [--proof] [--all] [--json] FILE
 
 Every goal in FILE (`clm`, `rfte`, `qstn`) gets one row: its label, its
 verdict, and the goal in English. A goal with no `rule` or `obj` above it is
@@ -76,10 +78,25 @@ Options:
                words that may mean the same
   --proof      the certificates: proof audit, raw models, argument tree
   --all        all four
+  --json       for programs: the verdicts, what they rest on and the
+               counterexamples as JSON (the format may still change)
 
 Exit status: 0 when every goal meets its expectation (a `clm` holds, an
 `rfte` does not, a `qstn` always does), 1 when some goal does not, 2 when the
 file cannot be read or has an error.
+";
+
+const DIFF: &str = "canon diff: what changed between two versions of an argument
+
+Usage: canon diff OLD NEW
+
+Prints the lines that say something else in NEW than in OLD (`+` added, `-`
+removed, `~` changed), matched by label, whatever their order, layout and
+comments. Then the goals whose verdict moved, each with the changed line
+behind it: the one that, put back as it was, brings the old verdict back.
+
+Exit status: 0 when no verdict moved, 1 when one did, 2 when a file cannot
+be read or has an error.
 ";
 
 const DOCS: &str = "canon docs: the Canon language
@@ -112,6 +129,7 @@ pub fn text(command: Option<&str>) -> Option<&'static str> {
     Some("read") => Some(READ),
     Some("lint") => Some(LINT),
     Some("check") => Some(CHECK),
+    Some("diff") => Some(DIFF),
     Some("docs") => Some(DOCS),
     Some("help") => Some(OVERVIEW),
     Some(_) => None,

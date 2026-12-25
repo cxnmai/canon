@@ -26,11 +26,13 @@ clm Sum: chance (sick) + chance (not sick) = 100%
 line 3  prem Rare  The chance that the patient has the disease is 1%.
                    source: "One person in a hundred has the disease."
 line 5  prem Hit   The chance that the test comes back positive given that the patient has the disease is 99%.
+                   not in the source
 line 6  prem Miss  The chance that the test comes back positive given that the patient does not have the disease is 5%.
+                   not in the source
 line 7  rfte Doom  The chance that the patient has the disease given that the test comes back positive is more than 50%.
 line 8  clm Low    The chance that the patient has the disease given that the test comes back positive is less than 20%.
 line 9  clm Sum    The chance that the patient has the disease plus the chance that the patient does not have the disease is 100%.
-built in: prem C: chances are shares of the cases there are, and there are some.
+built in: prem Chances: chances are shares of the cases there are, and there are some.
 ```
 
 The disease is rare, the test catches almost every case and wrongly flags
@@ -39,7 +41,8 @@ one healthy person in twenty. A positive result sounds alarming, but:
 ```output check --why
 Doom  refuted  The chance that the patient has the disease given that the test comes back positive is more than 50%.
   This looks like base-rate neglect: the premises give the chance that the test comes back positive given that the patient has the disease, but the claim is about the chance that the patient has the disease given that the test comes back positive, which also depends on the chance that the patient has the disease.
-  Its opposite follows from Rare, Hit and Miss.
+  Its opposite follows from Rare and Miss.
+  Not in the source: Miss.
   For example, with every premise true:
     In about 94.1% of cases, both the patient does not have the disease and it is not the case that the test comes back positive.
     In 4.95% of cases, both the patient does not have the disease and the test comes back positive.
@@ -48,7 +51,9 @@ Doom  refuted  The chance that the patient has the disease given that the test c
   Here the chance that the patient has the disease given that the test comes back positive is about 16.7%.
 
 Low   proved   The chance that the patient has the disease given that the test comes back positive is less than 20%.
-  Follows from Rare, Hit and Miss.
+  Follows from Rare and Miss.
+  Not in the source: Miss.
+  Not used: Hit.
 
 Sum   proved   The chance that the patient has the disease plus the chance that the patient does not have the disease is 100%.
   Follows from no premise at all: it is true by logic alone.
@@ -85,14 +90,16 @@ clm Times: chance (wet given rain) * 10 = 9
 ```
 
 ```output check --why
-Cmp    proved  The chance that the roads are wet given that it is not the case that it rains is less than the chance that the roads are wet given that it rains.
-  Follows from A, B and Dry.
+Cmp    proved  The chance that the roads are wet given that it does not rain is less than the chance that the roads are wet given that it rains.
+  Follows from B and Dry.
+  Not used: A.
 
 Total  proved  The chance that the roads are wet is 34%.
   Follows from A, B and Dry.
 
-Times  proved  The chance that the roads are wet given that it rains is 90%.
-  Follows from A, B and Dry.
+Times  proved  The chance that the roads are wet given that it rains times 10 is 9.
+  Follows from B.
+  Not used: A and Dry.
 
 example.cn: all expectations met.
 ```
@@ -175,7 +182,7 @@ rfte Wet: chance (wet given rain) = 90%
 Wet  refuted  The chance that the roads are wet given that it rains is 90%.
   Its opposite follows from Never.
   For example, with every premise true:
-    In 100% of cases, both it is not the case that it rains, and the roads are not wet.
+    In 100% of cases, both it does not rain and the roads are not wet.
   Here the chance that the roads are wet given that it rains has no value: no case meets its condition.
 
 example.cn: all expectations met.
@@ -183,10 +190,10 @@ example.cn: all expectations met.
 
 ## What Canon assumes
 
-Canon adds one premise to every file with chances, `C`: chances are
+Canon adds one premise to every file with chances, `Chances`: chances are
 shares of the cases there are, and there are some. It is why chances add
 up to 100%, and why a case that is both `A` and `B` is also `A`. `canon
-read` prints it as `built in: prem C`, so you cannot name a premise `C`.
+read` prints it as `built in: prem Chances`, so you cannot name a premise `Chances`.
 
 ## Counterexamples as case tables
 
@@ -208,9 +215,9 @@ rfte Swap: chance (rain given wet) = 90%
 Swap  does not follow  The chance that it rains given that the roads are wet is 90%.
   This looks like swapping a conditional: the premises give the chance that the roads are wet given that it rains, which does not settle the chance that it rains given that the roads are wet.
   Every premise can be true while it is false, for example if:
-    In about 46.2% of cases, both the roads are not wet and it is not the case that it rains.
+    In about 46.2% of cases, both the roads are not wet and it does not rain.
     In about 5.13% of cases, both the roads are not wet and it rains.
-    In about 2.56% of cases, both the roads are wet and it is not the case that it rains.
+    In about 2.56% of cases, both the roads are wet and it does not rain.
     In about 46.2% of cases, both the roads are wet and it rains.
   Here the chance that it rains given that the roads are wet is about 94.7%.
 
@@ -239,7 +246,7 @@ Conj  refuted  The chance that it rains is less than the chance that both it rai
   This looks like the conjunction fallacy: the chance that both it rains and the roads are wet can never be more than the chance that it rains, since every case where both hold is a case where the first holds.
   Its opposite follows from no premise at all: the claim is false by logic alone.
   For example, with every premise true:
-    In about 33.3% of cases, both it is not the case that it rains, and the roads are not wet.
+    In about 33.3% of cases, both it does not rain and the roads are not wet.
     In about 33.3% of cases, both it rains and the roads are not wet.
     In about 33.3% of cases, both it rains and the roads are wet.
   Here the chance that it rains is about 66.7%.
@@ -274,9 +281,11 @@ clm Permitted: may treat
 ```output check --why
 Follow     proved   It is required that the clinic treats the patient.
   Follows from Rare, Hit, Miss and Rule.
+  Not in the source: Rare, Hit and Miss.
 
 Certain    refuted  The chance that the patient has the disease given that the test comes back positive is more than 50%.
-  Its opposite follows from Rare, Hit and Miss.
+  Its opposite follows from Rare and Miss.
+  Not in the source: Rare and Miss.
   For example, with every premise true:
     The clinic treats the patient.
     In about 94.1% of cases, both the patient does not have the disease and it is not the case that the test comes back positive.
@@ -289,6 +298,7 @@ Certain    refuted  The chance that the patient has the disease given that the t
 
 Permitted  proved   It is permitted that the clinic treats the patient.
   Follows from Rare, Hit, Miss and Rule.
+  Not in the source: Rare, Hit and Miss.
 
 example.cn: all expectations met.
 ```

@@ -596,21 +596,34 @@ impl Logic {
       Ok(Some(it.try_fold(first, |a, b| self.mk_binop("and", &a, &b))?))
     };
     let g = conj(guards.clone())?;
-    let whole = match (&g, claim) {
+    let mut core = None;
+    let mut whole = match (&g, claim) {
       (None, _) => conj([e.clone()].into_iter().chain(pos.clone()).collect())?.expect("a part"),
       (Some(g), true) => {
-        let core = conj([e.clone()].into_iter().chain(pos.clone()).collect())?.expect("a part");
-        let whole = self.mk_binop("and", g, &core)?;
-        let c = self.chances.as_deref_mut().expect("set_chances ran");
-        c.guarded.push((whole.clone(), guards, core));
-        whole
+        let rest = conj([e.clone()].into_iter().chain(pos.clone()).collect())?.expect("a part");
+        core = Some(rest.clone());
+        self.mk_binop("and", g, &rest)?
       },
       (Some(g), false) => {
         let rule = self.mk_binop("imp", g, &e)?;
         conj([rule].into_iter().chain(pos.clone()).collect())?.expect("a part")
       },
     };
+    // Two statements may come to the same comparison (`chance (a) = 50%` and
+    // `chance (a) * 2 = 1`); each must be read back as it was written, so
+    // the later one is stated twice over.
+    let once = whole.clone();
+    while self.chances().is_some_and(|c| {
+      c.surface
+        .iter()
+        .any(|(s, written)| *s == whole && written != t)
+    }) {
+      whole = self.mk_binop("and", &whole, &once)?;
+    }
     let c = self.chances.as_deref_mut().expect("set_chances ran");
+    if let Some(core) = core {
+      c.guarded.push((whole.clone(), guards, core));
+    }
     // The statement as written comes first: it wins over the opened form of
     // a single comparison (`chance x. (...)`, definitions unfolded).
     cx.surface.insert(0, (whole.clone(), t.clone()));

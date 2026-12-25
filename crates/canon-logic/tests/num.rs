@@ -131,8 +131,15 @@ fn linear_facts_decide_comparisons() {
   assert!(!proves(&rules[1..], "F"));
   assert!(!proves(&["x + y = 10"], "x < 10"));
   assert!(!proves(&["every p. 15 <= quarters p => eligible p", "quarters ann = 14"], "eligible ann"));
-  // Rational reasoning only: 2 * x = 1 has no whole-number solution, but is not refuted.
-  assert!(!proves(&["2 * x = 1"], "F"));
+  // Numbers are whole.
+  assert!(proves(&["2 * x = 1"], "F"));
+  assert!(proves(&["2 * x = 2 * y + 1"], "F"));
+  assert!(proves(&["6 * x = 4 * y", "1 <= y"], "2 <= x"));
+  assert!(proves(&["2 * x + 2 * y = 7"], "F"));
+  assert!(proves(&["2 * x = y"], "not (y = 5)"));
+  assert!(!proves(&["2 * x = y"], "not (y = 6)"));
+  assert!(!proves(&["2 * x = 2 * y"], "F"));
+  assert!(!proves(&["6 * x = 4 * y"], "2 <= x"));
 }
 
 fn numbers_logic() -> (Logic, Vec<(String, canon_kernel::Type)>) {

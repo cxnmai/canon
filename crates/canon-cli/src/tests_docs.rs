@@ -56,43 +56,50 @@ fn every_page_has_a_title() {
 
 #[test]
 fn every_snippet_runs_and_every_output_is_what_canon_prints() {
-  for t in TOPICS {
-    let mut last: Option<(String, String)> = None;
-    for (info, body) in fences(t.text) {
-      let kind = info.split_whitespace().next().unwrap_or("").to_string();
-      match kind.as_str() {
-        "cn" => {
-          let mode = info.split_whitespace().nth(1).unwrap_or("");
-          match mode {
-            "" => {
-              let (code, out) = printed("check", "example.cn", &body);
-              assert_eq!(
-                code, 0,
-                "docs/{}.md: this snippet must meet its expectations:\n{body}\nCanon printed:\n{out}",
-                t.slug
-              );
-            },
-            "error" => {
-              let (code, out) = printed("read", "example.cn", &body);
-              assert_eq!(code, 2, "docs/{}.md: this `cn error` snippet loads:\n{body}\n{out}", t.slug);
-            },
-            "fragment" => {},
-            other => panic!("docs/{}.md: unknown cn fence mode `{other}`", t.slug),
-          }
-          last = Some((mode.to_string(), body));
-        },
-        "output" => {
-          let Some((mode, src)) = &last else {
-            panic!("docs/{}.md: an output fence must follow a cn fence", t.slug);
-          };
-          assert_ne!(mode, "fragment", "docs/{}.md: a fragment is never run, so it has no output", t.slug);
-          let (args, file) = output_args(&info);
-          let (_, out) = printed(&args, &file, src);
-          assert_eq!(body, out, "docs/{}.md: `canon {args} {file}` prints something else for:\n{src}", t.slug);
-        },
-        // Other fences (shell commands) keep the snippet the next output is about.
-        _ => {},
-      }
+  // Each page on its own: a panic on one still fails the test.
+  std::thread::scope(|s| {
+    for t in TOPICS {
+      s.spawn(|| check_page(t));
+    }
+  });
+}
+
+fn check_page(t: &crate::docs::Topic) {
+  let mut last: Option<(String, String)> = None;
+  for (info, body) in fences(t.text) {
+    let kind = info.split_whitespace().next().unwrap_or("").to_string();
+    match kind.as_str() {
+      "cn" => {
+        let mode = info.split_whitespace().nth(1).unwrap_or("");
+        match mode {
+          "" => {
+            let (code, out) = printed("check", "example.cn", &body);
+            assert_eq!(
+              code, 0,
+              "docs/{}.md: this snippet must meet its expectations:\n{body}\nCanon printed:\n{out}",
+              t.slug
+            );
+          },
+          "error" => {
+            let (code, out) = printed("read", "example.cn", &body);
+            assert_eq!(code, 2, "docs/{}.md: this `cn error` snippet loads:\n{body}\n{out}", t.slug);
+          },
+          "fragment" => {},
+          other => panic!("docs/{}.md: unknown cn fence mode `{other}`", t.slug),
+        }
+        last = Some((mode.to_string(), body));
+      },
+      "output" => {
+        let Some((mode, src)) = &last else {
+          panic!("docs/{}.md: an output fence must follow a cn fence", t.slug);
+        };
+        assert_ne!(mode, "fragment", "docs/{}.md: a fragment is never run, so it has no output", t.slug);
+        let (args, file) = output_args(&info);
+        let (_, out) = printed(&args, &file, src);
+        assert_eq!(body, out, "docs/{}.md: `canon {args} {file}` prints something else for:\n{src}", t.slug);
+      },
+      // Other fences (shell commands) keep the snippet the next output is about.
+      _ => {},
     }
   }
 }

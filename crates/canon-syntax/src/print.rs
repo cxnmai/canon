@@ -20,6 +20,7 @@ fn ty_prec(ty: &Type) -> (String, u8) {
     return (format!("{left} -> {}", ty_prec(b).0), 0);
   }
   match ty.kind() {
+    TypeKind::Var(v) if &**v == crate::TIME => ("time".into(), 2),
     TypeKind::Var(v) => (format!("'{v}"), 2),
     TypeKind::App(op, args) if args.is_empty() => (op.to_string(), 2),
     TypeKind::App(op, args) => {
@@ -132,6 +133,9 @@ impl Printer<'_> {
           g.tyvars(&mut v);
           v.is_empty()
         });
+        if self.plain && n.starts_with(crate::DISTINCT) {
+          return ("distinct".to_string(), ATOM);
+        }
         if self.plain || (monomorphic && is_ident(n) && !self.bound.iter().any(|(b, _)| **b == **n)) {
           (n.to_string(), ATOM)
         } else {
@@ -192,6 +196,11 @@ impl Printer<'_> {
       head = f;
     }
     args.reverse();
+    if let (View::Free(n, _), [a, b]) = (head.view(), args.as_slice())
+      && &**n == crate::BEFORE
+    {
+      return (format!("{} < {}", self.go(a, 41), self.go(b, 41)), 40);
+    }
     if let View::Const(c, cty) = head.view() {
       if args.len() == 1 && self.nota.wrapped.iter().any(|w| **w == **c) {
         let a = self.go(&args[0], 0);

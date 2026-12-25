@@ -117,15 +117,51 @@ fn necessity_says_when_numbers_were_only_sampled() {
 }
 
 #[test]
-fn functions_into_a_sort_are_reported_not_aborted() {
+fn functions_into_a_sort_have_certified_models() {
   let mut l = Logic::new_classical().unwrap();
   let prem = parse(&l, "every x : 'person. (kind : 'person -> bool) ((mother : 'person -> 'person) x)");
-  let claim = parse(&l, "(kind : 'person -> bool) ((mother : 'person -> 'person) (ann : 'person))");
+  let claim = parse(&l, "(kind : 'person -> bool) (ann : 'person)");
+  let c = countermodel(&mut l, std::slice::from_ref(&prem), &claim, 2)
+    .unwrap()
+    .model()
+    .expect("ann need not be kind");
+  assert_eq!(c.domain_size(), 2);
+  assert!(c.premises[0].hyps().is_empty() && c.premises[0].postulates().is_empty());
+  assert!(c.negated_conclusion.is_some());
+  assert!(
+    c.assignment
+      .iter()
+      .any(|(p, v)| p == "mother" && v.contains('↦')),
+    "{:?}",
+    c.assignment
+  );
+  // Two arguments, one of them a statement; three things need two bits each.
+  let pick = "(pick : 'person -> bool -> 'person)";
+  let prems = [
+    parse(&l, &format!("every x : 'person. not ({pick} x T = {pick} x F)")),
+    parse(&l, &format!("every x : 'person. every p : bool. not ({pick} x p = x)")),
+  ];
+  let claim = parse(&l, &format!("{pick} (ann : 'person) T = (ann : 'person)"));
+  let c = countermodel(&mut l, &prems, &claim, 3)
+    .unwrap()
+    .model()
+    .expect("three things do");
+  assert_eq!(c.domain_size(), 3);
+}
+
+#[test]
+fn functions_of_functions_are_reported_not_aborted() {
+  let mut l = Logic::new_classical().unwrap();
+  let all = "(all : ('person -> bool) -> bool)";
+  let kind = "(kind : 'person -> bool)";
+  let prem = parse(&l, &format!("{all} {kind}"));
+  let claim = parse(&l, &format!("{all} (tall : 'person -> bool)"));
   let out = countermodel(&mut l, std::slice::from_ref(&prem), &claim, 2).unwrap();
   let Outcome::NoModel(s) = out else { panic!("{out:?}") };
   assert!(s.cannot_search.is_some());
   assert_eq!(s.up_to, 0);
   assert!(s.describe("counterexample").contains("search was possible"));
+  let claim = parse(&l, &format!("{all} {kind} or {all} (tall : 'person -> bool)"));
   // A proved claim still gets its premise report.
   let th = l
     .prove(std::slice::from_ref(&prem), &claim)

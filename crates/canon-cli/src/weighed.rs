@@ -2,6 +2,7 @@
 //! grounded semantics; every argument is a kernel theorem.
 
 use crate::check::{Flags, Row};
+use crate::deductive::{Lemma, bare, lemmas};
 use crate::lint::{contradict, contradiction};
 use crate::load::{Choice, Expect, Kindof, Loaded, applied, depends_on, headed, wanted};
 use crate::pivots;
@@ -57,6 +58,7 @@ pub fn run(f: &mut Loaded, i: usize, flags: Flags) -> Result<Vec<Row>, String> {
   for c in &choices {
     let mut row = one(f, i, c, flags)?;
     row.head = headed(&label, c);
+    row.readings = c.iter().map(|(_, r)| r.clone()).collect();
     rows.push(row);
   }
   let verdicts: Vec<&str> = rows.iter().map(|r| r.verdict).collect();
@@ -73,7 +75,7 @@ fn one(f: &mut Loaded, i: usize, choice: &Choice, flags: Flags) -> Result<Row, S
   };
   let (expect, claim) = (goal.expect, goal.claim.clone());
   let at = |s: String| format!("line {line}: {s}");
-  let theory = f.theory(i, choice).map_err(at)?;
+  let theory = f.theory(i, goal, choice).map_err(at)?;
   let a = assess(&f.l, &theory, &claim).map_err(|x| at(x.to_string()))?;
   // What the opposite of the claim comes to, for a claim that nothing
   // accepted supports.
@@ -111,11 +113,39 @@ fn one(f: &mut Loaded, i: usize, choice: &Choice, flags: Flags) -> Result<Row, S
       statement: it.statement.clone(),
     })
     .collect();
-  if let Some(core) = contradiction(&f.l, &strict).map_err(at)? {
-    row.always.push(format!(
-      "WARNING: {}, so anything follows from the premises; this verdict says nothing about the claim.",
-      contradict(&f.l, &strict, &core)
-    ));
+  let steps = lemmas(f, i, goal, choice).map_err(at)?;
+  for step in &steps {
+    if step.premises().is_none() {
+      row
+        .always
+        .push(format!("{} is not proved, so it is left out.", step.label));
+    }
+  }
+  // Compatible intermediate claims can rest on incompatible premises.
+  let mut roots = Vec::new();
+  if !steps.is_empty() {
+    for p in &strict {
+      let support = steps
+        .iter()
+        .find(|s| s.label == p.label)
+        .and_then(Lemma::premises);
+      for root in support.unwrap_or(std::slice::from_ref(p)) {
+        if !roots.iter().any(|r: &Premise| r.label == root.label) {
+          roots.push(root.clone());
+        }
+      }
+    }
+  }
+  for premises in [&strict, &roots] {
+    if !premises.is_empty()
+      && let Some(core) = contradiction(&f.l, premises).map_err(at)?
+    {
+      row.always.push(format!(
+        "WARNING: {}, so anything follows from the premises; this verdict says nothing about the claim.",
+        contradict(&f.l, premises, &core)
+      ));
+      break;
+    }
   }
   if a.truncated {
     row
@@ -125,7 +155,26 @@ fn one(f: &mut Loaded, i: usize, choice: &Choice, flags: Flags) -> Result<Row, S
   if flags.why || flags.fix {
     let d = decisiveness(f, &theory, &claim, &a).map_err(at)?;
     if flags.why {
-      row.why = why(f, &theory, &a, &d, opposite.as_ref().filter(|_| refuted), flags.style);
+      let decided = if refuted { opposite.as_ref().unwrap_or(&a) } else { &a };
+      for label in theory.items.iter().map(|it| rule_of(&it.label)) {
+        let used = decided.for_claim.iter().any(|&i| {
+          let arg = &decided.arguments[i];
+          arg.status == Status::In && arg.uses.iter().any(|u| rule_of(u) == label)
+        });
+        if used && !f.builtin(label) && !row.uses.iter().any(|u| u == label) {
+          row.uses.push(label.to_string());
+        }
+      }
+      let mut used: Vec<&str> = row.uses.iter().map(String::as_str).collect();
+      for step in &steps {
+        if used.contains(&step.label.as_str())
+          && let Some(roots) = step.premises()
+        {
+          used.extend(roots.iter().map(|p| bare(&p.label)));
+        }
+      }
+      row.unsourced = f.unsourced(&used, i, choice);
+      row.why = why(f, &theory, &a, &d, opposite.as_ref().filter(|_| refuted), flags.style, &row.unsourced);
       // Items no argument (for or against) and no answer used: they
       // play no part, or were translated so that they cannot connect.
       let both: Vec<&Assessment> = std::iter::once(&a)
@@ -148,6 +197,19 @@ fn one(f: &mut Loaded, i: usize, choice: &Choice, flags: Flags) -> Result<Row, S
               .any(|(_, by)| by.iter().any(|b| b == label))
         })
         .collect();
+      // A rule weighed for several things is unused when it is used for none.
+      let mut listed: Vec<&str> = Vec::new();
+      for label in unused.iter().map(|l| rule_of(l)) {
+        let all = theory
+          .items
+          .iter()
+          .filter(|it| rule_of(&it.label) == label)
+          .all(|it| unused.contains(&it.label.as_str()));
+        if all && !listed.contains(&label) {
+          listed.push(label);
+        }
+      }
+      let unused = listed;
       if both.iter().any(|x| !x.arguments.is_empty()) && !unused.is_empty() {
         row.why.push(
           flags
@@ -190,6 +252,12 @@ fn support_args(a: &Assessment) -> Vec<usize> {
     .copied()
     .filter(|&i| !a.arguments[i].uses.iter().any(objection))
     .collect()
+}
+
+/// The rule, as the file names it, that `label` is an instance of (`Design,
+/// for the eye`); any other label is its own.
+fn rule_of(label: &str) -> &str {
+  label.split_once(", for ").map_or(label, |(rule, _)| rule)
 }
 
 /// Critical questions still open: the engine's standing exceptions (rules in
@@ -246,39 +314,35 @@ fn decisiveness(f: &Loaded, theory: &Theory, claim: &Term, a: &Assessment) -> Re
         .map(String::as_str)
         .collect();
       let by: Vec<String> = a
-                .attacks
-                .iter()
-                // An OUT line is taken out by IN attackers; an UNDEC line is
-                // contested by UNDEC ones.
-                .filter(|(x, y)| {
-                    *y == i
-                        && a.arguments[*x].status
-                            == if arg.status == Status::Out {
-                                Status::In
-                            } else {
-                                Status::Undec
-                            }
-                })
-                .map(|(x, _)| {
-                    let att = &a.arguments[*x];
-                    let mut who: Vec<String> = att
-                        .uses
-                        .iter()
-                        .filter(|u| kind(u) == Some(Kind::Objection))
-                        .cloned()
-                        .collect();
-                    if who.is_empty() {
-                        who = att.exceptions.iter().map(|x| describe(f, theory, x)).collect();
-                    }
-                    // A clash between rules: name what the attacker rests on.
-                    if who.is_empty() {
-                        who = att.uses.clone();
-                    }
-                    who.join(" + ")
-                })
-                .collect::<std::collections::BTreeSet<String>>()
-                .into_iter()
-                .collect();
+        .attacks
+        .iter()
+        // An OUT line is taken out by IN attackers; an UNDEC line is
+        // contested by UNDEC ones.
+        .filter(|(x, y)| *y == i && a.arguments[*x].status == if arg.status == Status::Out { Status::In } else { Status::Undec })
+        .map(|(x, _)| {
+          let att = &a.arguments[*x];
+          let mut who: Vec<String> = att
+            .uses
+            .iter()
+            .filter(|u| kind(u) == Some(Kind::Objection))
+            .cloned()
+            .collect();
+          if who.is_empty() {
+            who = att
+              .exceptions
+              .iter()
+              .map(|x| describe(f, theory, x))
+              .collect();
+          }
+          // A clash between rules: name what the attacker rests on.
+          if who.is_empty() {
+            who = att.uses.clone();
+          }
+          who.join(" + ")
+        })
+        .collect::<std::collections::BTreeSet<String>>()
+        .into_iter()
+        .collect();
       let via = if rules.is_empty() {
         "premises only".to_string()
       } else {
@@ -333,7 +397,7 @@ fn decisiveness(f: &Loaded, theory: &Theory, claim: &Term, a: &Assessment) -> Re
 }
 
 /// `opposite`: the assessment of the claim's opposite, when it is accepted.
-fn why(f: &Loaded, th: &Theory, a: &Assessment, d: &Decisiveness, opposite: Option<&Assessment>, st: Style) -> Vec<String> {
+fn why(f: &Loaded, th: &Theory, a: &Assessment, d: &Decisiveness, opposite: Option<&Assessment>, st: Style, supplied: &[String]) -> Vec<String> {
   let support = support_args(a);
   let alive = support
     .iter()
@@ -377,6 +441,10 @@ fn why(f: &Loaded, th: &Theory, a: &Assessment, d: &Decisiveness, opposite: Opti
                 .any(|&i| o.arguments[i].status == Status::In && o.arguments[i].uses.iter().any(|u| u == l))
             })
             .collect();
+          // An instance says which case of the rule it is; the rule itself
+          // need not be named again.
+          let instance_of = |rule: &str| uses.iter().any(|u| *u != rule && rule_of(u) == rule);
+          let uses: Vec<&str> = uses.iter().copied().filter(|u| !instance_of(u)).collect();
           let resting = if uses.is_empty() {
             String::new()
           } else {
@@ -392,6 +460,9 @@ fn why(f: &Loaded, th: &Theory, a: &Assessment, d: &Decisiveness, opposite: Opti
       st.paint("Undecided:", Paint::Unknown)
     ),
   }];
+  if !supplied.is_empty() {
+    out.push(format!("Not in the source: {}.", and_list(supplied)));
+  }
   if !d.lines.is_empty() {
     out.push(format!("Lines of support: {}.", d.lines.join("; ")));
   }
@@ -445,7 +516,12 @@ fn outcome_word(
 /// against the claim.
 fn fix(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment, d: &Decisiveness, st: Style) -> Result<Vec<String>, String> {
   let mut out = Vec::new();
-  let kind = |label: &str| a.kinds.iter().find(|(k, _)| k == label).map(|(_, k)| *k);
+  let kind = |label: &str| {
+    a.kinds
+      .iter()
+      .find(|(k, _)| rule_of(k) == label)
+      .map(|(_, k)| *k)
+  };
   // A preference only matters between an item of an argument and an item of
   // an argument it attacks or is attacked by, and only some can be written:
   // not over a rate applied to one thing or a built-in premise (no line
@@ -465,13 +541,14 @@ fn fix(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment, d: &Decisivene
       let Some(item) = &n.against else { continue };
       for w in &n.uses {
         for (s, w) in [(item, w), (w, item)] {
+          let (s, w) = (&rule_of(s).to_string(), &rule_of(w).to_string());
           if s != w
             && writable(s, w)
             && !pairs.iter().any(|(s2, w2)| s2 == s && w2 == w)
-            && !th
-              .preferences
-              .iter()
-              .any(|(a2, b2)| (a2 == s && b2 == w) || (a2 == w && b2 == s))
+            && !th.preferences.iter().any(|(a2, b2)| {
+              let (a2, b2) = (rule_of(a2), rule_of(b2));
+              (a2 == s && b2 == w) || (a2 == w && b2 == s)
+            })
           {
             pairs.push((s.clone(), w.clone()));
           }
@@ -483,7 +560,20 @@ fn fix(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment, d: &Decisivene
   let mut prefs = Vec::new();
   for (s, w) in &pairs {
     let mut t = th.clone();
-    t.preferences.push((s.clone(), w.clone()));
+    // As the file would write it: for every instance of a rule.
+    let of = |rule: &str| -> Vec<String> {
+      th.items
+        .iter()
+        .map(|it| &it.label)
+        .filter(|l| rule_of(l) == rule)
+        .cloned()
+        .collect()
+    };
+    for a in of(s) {
+      for b in of(w) {
+        t.preferences.push((a.clone(), b));
+      }
+    }
     let b = status_under(&t, a).map_err(|x| x.to_string())?;
     if b != a.status {
       // Putting something above a premise doubts a stated fact: list
@@ -539,7 +629,13 @@ fn fix(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment, d: &Decisivene
 /// of support still in play.
 fn questions(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment) -> Result<Vec<String>, String> {
   let mut out = Vec::new();
-  let open = open_questions(a, th);
+  let mut open = open_questions(a, th);
+  let mut asked: Vec<&Term> = Vec::new();
+  open.retain(|x| {
+    let new = !asked.contains(&&x.statement);
+    asked.push(&x.statement);
+    new
+  });
   let verdict = status_word(a.status);
   if open.is_empty() {
     out.push("No open questions: every critical question is answered by what the file states.".into());
@@ -559,7 +655,7 @@ fn questions(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment) -> Resul
       .iter()
       .filter_map(|en| match &en.kind {
         Kindof::Premise { label, .. } => Some(label.as_str()),
-        Kindof::Defeasible(i) => Some(i.label.as_str()),
+        Kindof::Defeasible(i, _) => Some(i.label.as_str()),
         _ => None,
       })
       .collect();
@@ -575,7 +671,14 @@ fn questions(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment) -> Resul
       } else {
         format!("not {formula}")
       };
-      out.push(format!("[ ] Q{q} (rule {}): {}", x.rule, say(&f.l, &f.glosses, &x.statement)));
+      // An exception without the rule's variables is one question, whatever
+      // thing the rule is weighed for.
+      let about_all = f
+        .entries
+        .iter()
+        .any(|en| matches!(&en.kind, Kindof::Unless(u, vars, _) if vars.is_empty() && u.label == rule_of(&x.label)));
+      let rule = if about_all { rule_of(&x.rule) } else { &x.rule };
+      out.push(format!("[ ] Q{q} (rule {rule}): {}", say(&f.l, &f.glosses, &x.statement)));
       out.push(format!("      yes, it holds  ->  obj Q{q}: {formula}"));
       out.push(format!("      no, it fails   ->  prem A{q}: {neg}"));
     }

@@ -40,7 +40,14 @@ pub enum Stmt {
   Defeasible {
     kind: Kind,
     label: String,
+    /// `rule L [A]: φ`: the reading a rule belongs to.
+    reading: Option<String>,
     body: String,
+  },
+  /// `use words.cn` or `use words.cn: a, b`: another file's words.
+  Use {
+    path: String,
+    only: Option<Vec<String>>,
   },
   /// `unl R: E`: an exception (undercutter) to rule `R`.
   Unless {
@@ -55,7 +62,7 @@ pub enum Stmt {
 }
 
 /// Statement keywords.
-const KEYWORDS: [&str; 9] = ["def", "prem", "clm", "rfte", "qstn", "rule", "unl", "obj", "pref"];
+const KEYWORDS: [&str; 10] = ["use", "def", "prem", "clm", "rfte", "qstn", "rule", "unl", "obj", "pref"];
 
 /// A word's name: one identifier starting with a lowercase letter, not a
 /// keyword (labels start with a capital letter, so `Rule: ...` with a
@@ -96,7 +103,7 @@ fn split_readings(head: &str, n: usize) -> Result<(String, Vec<String>), String>
 fn split_reading(head: &str, n: usize) -> Result<(String, Option<String>), String> {
   let (label, mut readings) = split_readings(head, n)?;
   if readings.len() > 1 {
-    return Err(format!("line {n}: a premise belongs to one reading, got {}", readings.join(", ")));
+    return Err(format!("line {n}: a premise or rule belongs to one reading, got {}", readings.join(", ")));
   }
   Ok((label, readings.pop()))
 }
@@ -127,14 +134,52 @@ fn split_confidence(head: &str, n: usize) -> Result<(&str, Option<Percent>), Str
   }
 }
 
+/// The keyword of a line that reads as a statement of its own (`prem Rule:
+/// …`), not as part of a formula or a meaning.
+fn starts_statement(line: &str) -> Option<&str> {
+  let (kw, rest) = line.split_once(char::is_whitespace)?;
+  let labelled = match kw {
+    "def" => rest.contains(":="),
+    "pref" => rest.contains(" over "),
+    "use" => rest.contains(".cn"),
+    _ => rest.trim_start().starts_with(|c: char| c.is_uppercase()) && rest.contains(':'),
+  };
+  (KEYWORDS.contains(&kw) && labelled).then_some(kw)
+}
+
+/// A meaning goes inside sentences, so a period at its end is dropped,
+/// unless it belongs to an abbreviation (`Acme Inc.`, `the U.S.`).
+fn meaning(text: &str) -> String {
+  const ABBREVIATIONS: [&str; 10] = ["Inc", "Ltd", "Co", "Corp", "Jr", "Sr", "Bros", "St", "etc", "al"];
+  let text = text.trim();
+  let Some(short) = text.strip_suffix('.') else {
+    return text.to_string();
+  };
+  let last = short.rsplit(' ').next().unwrap_or("");
+  if ABBREVIATIONS.contains(&last) || last.contains('.') || last.chars().count() == 1 {
+    text.to_string()
+  } else {
+    short.to_string()
+  }
+}
+
 /// Split the file into statements: (first line number, statement).
 pub fn statements(src: &str) -> Result<Vec<(usize, Stmt)>, String> {
   let mut joined: Vec<(usize, String)> = Vec::new();
   // A byte order mark (what some editors put first) is not text.
   let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+  // Whether the line so far leaves a quoted source text open.
+  let mut quoted = false;
   for (i, raw) in src.lines().enumerate() {
+    let indented = raw.starts_with(char::is_whitespace);
+    // A quote may go on over the next lines of a statement; a meaning has
+    // no quoted text, so a `"` in it is only a mark (`is 6" long`).
+    let statement = |s: &str| KEYWORDS.contains(&s.split_whitespace().next().unwrap_or(""));
+    if !indented || !joined.last().is_some_and(|(_, s)| statement(s)) {
+      quoted = false;
+    }
+    let open = quoted;
     // A comment starts at `--` outside quoted source text.
-    let mut quoted = false;
     let cut = raw.char_indices().find(|&(k, c)| {
       quoted ^= c == '"';
       !quoted && raw[k..].starts_with("--")
@@ -143,12 +188,18 @@ pub fn statements(src: &str) -> Result<Vec<(usize, Stmt)>, String> {
     if line.trim().is_empty() {
       continue;
     }
-    if line.starts_with(char::is_whitespace) {
-      let Some(last) = joined.last_mut() else {
+    if indented {
+      let Some((first, last)) = joined.last_mut() else {
         return Err(format!("line {}: continuation with nothing to continue", i + 1));
       };
-      last.1.push(' ');
-      last.1.push_str(line.trim());
+      if !open && let Some(kw) = starts_statement(line.trim()) {
+        return Err(format!(
+          "line {}: this `{kw}` line is indented, so it would continue line {first}; start it at the beginning of the line",
+          i + 1
+        ));
+      }
+      last.push(' ');
+      last.push_str(line.trim());
     } else {
       joined.push((i + 1, line.trim().to_string()));
     }
@@ -210,19 +261,44 @@ pub fn statements(src: &str) -> Result<Vec<(usize, Stmt)>, String> {
         },
         "rule" | "obj" => {
           let (head, body) = labelled(rest)?;
-          let (label, readings) = split_readings(&head, n)?;
-          if !readings.is_empty() {
-            return Err(format!("line {n}: `{kw}` cannot belong to a reading"));
+          let (label, reading) = split_reading(&head, n)?;
+          if kw == "obj" && reading.is_some() {
+            return Err(format!("line {n}: `obj` cannot belong to a reading"));
           }
           Stmt::Defeasible {
             kind: if kw == "rule" { Kind::Rule } else { Kind::Objection },
             label,
+            reading,
             body,
           }
         },
         "unl" => {
           let (rule, body) = labelled(rest)?;
           Stmt::Unless { rule, body }
+        },
+        "use" => {
+          let (path, only) = match rest.split_once(':') {
+            Some((p, names)) => (
+              p.trim(),
+              Some(
+                names
+                  .split(',')
+                  .map(|w| w.trim().to_string())
+                  .collect::<Vec<_>>(),
+              ),
+            ),
+            None => (rest.trim(), None),
+          };
+          let names = only
+            .as_ref()
+            .is_none_or(|o| o.iter().all(|w| is_word_name(w)));
+          if !path.ends_with(".cn") || path.contains(|c: char| c.is_whitespace() || c == '"') || !names {
+            return Err(format!("line {n}: expected `use words.cn`, or `use words.cn: citizen, voter`"));
+          }
+          Stmt::Use {
+            path: path.to_string(),
+            only,
+          }
         },
         "pref" => {
           let (stronger, weaker) = rest
@@ -240,15 +316,15 @@ pub fn statements(src: &str) -> Result<Vec<(usize, Stmt)>, String> {
             weaker: weaker.to_string(),
           }
         },
-        // `<type> name[: meaning]`: a type starts with `'`, `(`, `bool` or `num`.
-        _ if s.starts_with('\'') || s.starts_with('(') || kw == "bool" || kw == "num" => {
+        // `<type> name[: meaning]`: a type starts with `'`, `(`, `bool`, `num` or `time`.
+        _ if s.starts_with('\'') || s.starts_with('(') || matches!(kw, "bool" | "num" | "time") => {
           let (head, gloss) = match s.split_once(':') {
-            Some((h, g)) => (h.trim(), Some(g.trim().to_string())),
+            Some((h, g)) => (h.trim(), Some(meaning(g))),
             None => (s.trim(), None),
           };
           let bad = || format!("line {n}: expected `<type> name: meaning`, e.g. `'p -> bool citizen: becomes a citizen`");
           let (ty, name) = head.rsplit_once(char::is_whitespace).ok_or_else(bad)?;
-          if !name.chars().all(|c| c.is_alphanumeric() || c == '_') || name == "bool" || name == "num" || gloss.as_deref() == Some("") {
+          if !name.chars().all(|c| c.is_alphanumeric() || c == '_') || matches!(name, "bool" | "num" | "time") || gloss.as_deref() == Some("") {
             return Err(bad());
           }
           Stmt::Word {
@@ -260,7 +336,7 @@ pub fn statements(src: &str) -> Result<Vec<(usize, Stmt)>, String> {
         // `name: meaning` with no type: a statement (`bool`).
         _ if is_word_name(s.split_once(':').map_or(s.as_str(), |(h, _)| h).trim()) => {
           let (name, gloss) = match s.split_once(':') {
-            Some((h, g)) => (h.trim(), Some(g.trim().to_string())),
+            Some((h, g)) => (h.trim(), Some(meaning(g))),
             None => (s.trim(), None),
           };
           if gloss.as_deref() == Some("") {

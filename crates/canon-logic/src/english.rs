@@ -32,14 +32,16 @@
 //!
 //! # Grouping
 //! Connectives are always explicit: `both A and B`, `either A or B`,
-//! `A, B, and C` (antecedents), `all of A, B, and C`, `at least one of ...`,
+//! `A, B, and C` (antecedents), `all of these hold: A, B, and C`, `at least
+//! one of these holds: ...`,
 //! `if A, then B`, `A exactly when B`. A group whose operands are themselves
 //! groups is delimited with a comma on the left operand
 //! (`both either A or B, and C`); anything deeper, and every `if`/`exactly
 //! when`/quantifier/modal sentence used as an operand, goes in parentheses.
 //! Negation of a glossed predicate is spoken on its verb phrase ([`negate_vp`]:
 //! `is not a detainee`, `does not deserve POW status`); bool-atom sentences are
-//! negated at their first `is`/`are`/`has`/`can`/`will`; anything else is
+//! negated at their first `is`/`are`/`was`/`were`/`has`/`can`/`will`, unless
+//! they are about `all`, `some` or the like; anything else is
 //! `it is not the case that ...`.
 //!
 //! The first word of a bool sentence is capitalized when it is a lowercase
@@ -55,7 +57,39 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Bool atom: the whole sentence ("the theory is true"). Individual: its name
 /// ("Dana").
 #[derive(Clone, Debug, Default)]
-pub struct Glosses(pub BTreeMap<String, String>);
+pub struct Glosses(
+  pub BTreeMap<String, String>,
+  /// A second form of a meaning, by the meaning: how it is denied (`votes`:
+  /// `does not vote`), or `they` for a name of several things.
+  pub BTreeMap<String, String>,
+);
+
+impl Glosses {
+  /// The verb phrase `vp` denied: as the file says it, else worked out.
+  fn negate_vp(&self, vp: &str) -> Option<String> {
+    self.1.get(vp).cloned().or_else(|| negate_vp(vp))
+  }
+
+  /// The sentence `s` denied, likewise.
+  fn negate_sentence(&self, s: &str) -> Option<String> {
+    self.1.get(s).cloned().or_else(|| negate_sentence(s))
+  }
+
+  /// Whether `subj` names several things ("the deaths", "the parents of Ann").
+  fn several(&self, subj: &str) -> bool {
+    self.1.iter().any(|(name, form)| {
+      form == "they"
+        && subj
+          .strip_prefix(name.as_str())
+          .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    })
+  }
+
+  /// `vp` as it is said of `subj`.
+  fn agree(&self, subj: &str, vp: &str) -> String {
+    agree(if self.several(subj) { "they" } else { subj }, vp)
+  }
+}
 
 /// Verbalize `t`: a bool term becomes a capitalized sentence ending in a
 /// period; any other term becomes a noun phrase.
@@ -90,8 +124,33 @@ fn finish(s: &str, symbol_a: bool) -> String {
   } else {
     out.push_str(s);
   }
-  out.push('.');
+  // A meaning may end in an abbreviation ("works for Acme Inc.").
+  if !out.ends_with('.') {
+    out.push('.');
+  }
   out
+}
+
+/// How many places for arguments a meaning marks: `gives _ to _`.
+fn blanks(gloss: &str) -> usize {
+  gloss.split(' ').filter(|w| *w == "_").count()
+}
+
+/// The meaning with its blanks filled in order.
+fn fill(gloss: &str, args: &[String]) -> String {
+  let mut next = args.iter();
+  let words: Vec<&str> = gloss
+    .split(' ')
+    .map(|w| if w == "_" { next.next().map_or(w, String::as_str) } else { w })
+    .collect();
+  words.join(" ")
+}
+
+/// Whether a meaning ends where a statement goes: "Smith believes that".
+fn takes_clause(gloss: &str) -> bool {
+  [" that", " whether", " if"]
+    .iter()
+    .any(|w| gloss.ends_with(w))
 }
 
 /// A rendered sentence. `lv`: 0 = self-delimiting atom; 1 = a group of atoms;
@@ -206,10 +265,113 @@ fn simple_phrase(s: &str) -> bool {
     && s.split_whitespace().all(|w| !CLAUSE.contains(&w))
 }
 
-/// Whether `next` after `has` is a past participle (`has been`, `has
-/// consented`): then `has` is an auxiliary and takes `not` directly.
-fn perfect(next: &str) -> bool {
-  next == "been" || (next.len() >= 4 && next.ends_with("ed") && !(next.ends_with("eed") && next.len() <= 5))
+/// Whether `rest` after `has` starts with a past participle (`has been`,
+/// `has consented`, `has always gone`): then `has` is an auxiliary and takes
+/// `not` directly.
+fn perfect(rest: &str) -> bool {
+  const IRREGULAR: [&str; 58] = [
+    "become",
+    "begun",
+    "borne",
+    "bought",
+    "broken",
+    "brought",
+    "built",
+    "caught",
+    "chosen",
+    "come",
+    "done",
+    "drawn",
+    "driven",
+    "eaten",
+    "fallen",
+    "felt",
+    "forgiven",
+    "forgotten",
+    "fought",
+    "found",
+    "given",
+    "gone",
+    "got",
+    "gotten",
+    "grown",
+    "had",
+    "heard",
+    "held",
+    "hidden",
+    "kept",
+    "known",
+    "learnt",
+    "led",
+    "left",
+    "lent",
+    "lost",
+    "made",
+    "meant",
+    "met",
+    "paid",
+    "proven",
+    "risen",
+    "said",
+    "seen",
+    "sent",
+    "shown",
+    "sold",
+    "spent",
+    "spoken",
+    "stolen",
+    "stood",
+    "sworn",
+    "taken",
+    "taught",
+    "thought",
+    "told",
+    "won",
+    "written",
+  ];
+  let next = rest.split(' ').find(|w| !is_adverb(w)).unwrap_or("");
+  next == "been" || IRREGULAR.contains(&next) || (next.len() >= 4 && next.ends_with("ed") && !(next.ends_with("eed") && next.len() <= 5))
+}
+
+/// An adverb that may stand before a verb (`always votes`).
+fn is_adverb(w: &str) -> bool {
+  const ADVERBS: [&str; 13] = [
+    "always",
+    "already",
+    "also",
+    "ever",
+    "just",
+    "never",
+    "now",
+    "often",
+    "only",
+    "seldom",
+    "sometimes",
+    "still",
+    "then",
+  ];
+  ADVERBS.contains(&w) || w.len() > 4 && w.ends_with("ly")
+}
+
+/// A verb phrase as its leading adverbs, its verb and the rest.
+fn split_vp(vp: &str) -> (&str, &str, &str) {
+  let mut at = 0;
+  while let Some((w, rest)) = vp[at..].split_once(' ')
+    && is_adverb(w)
+    && !rest.is_empty()
+  {
+    at = vp.len() - rest.len();
+  }
+  let (verb, rest) = vp[at..]
+    .split_once(' ')
+    .map_or((&vp[at..], ""), |(v, r)| (v, r));
+  (vp[..at].trim_end(), verb, rest)
+}
+
+/// The words, those there are, with a space between them.
+fn join(words: &[&str]) -> String {
+  let kept: Vec<&str> = words.iter().copied().filter(|w| !w.is_empty()).collect();
+  kept.join(" ")
 }
 
 /// The pronoun subjects whose verb is not the third-person singular one,
@@ -228,8 +390,7 @@ fn agree(subj: &str, vp: &str) -> String {
   let Some(be) = pronoun_be(subj) else {
     return vp.to_string();
   };
-  let (verb, rest) = vp.split_once(' ').map_or((vp, ""), |(v, r)| (v, r));
-  let tail = if rest.is_empty() { String::new() } else { format!(" {rest}") };
+  let (adverbs, verb, rest) = split_vp(vp);
   let verb = match verb {
     "is" | "are" => be.to_string(),
     "was" | "were" if subj != "I" => "were".to_string(),
@@ -239,31 +400,43 @@ fn agree(subj: &str, vp: &str) -> String {
     "can" | "cannot" | "will" | "would" | "should" | "must" | "may" | "might" | "was" => verb.to_string(),
     _ => base_form(verb),
   };
-  format!("{verb}{tail}")
+  join(&[adverbs, &verb, rest])
 }
 
-/// Negate a third-person singular verb phrase that follows its subject:
-/// `is X` gives `is not X`, `has X` gives `does not have X`, `can X` gives
-/// `cannot X`, `will X` gives `will not X`, and any other `Vs X` gives
-/// `does not V X` (`deserves POW status` gives `does not deserve POW status`).
 /// A verb phrase in the base form a modal takes: "is credited" to "be
-/// credited", "votes" to "vote".
-fn base_vp(vp: &str) -> String {
-  let (verb, rest) = vp.split_once(' ').map_or((vp, ""), |(v, r)| (v, r));
-  let tail = if rest.is_empty() { String::new() } else { format!(" {rest}") };
+/// credited", "votes" to "vote". `None` when the words alone do not give
+/// one: a past form (`lost the case`), another modal (`must leave`), or a
+/// phrase that is already negated (`does not eat meat`).
+fn base_vp(vp: &str) -> Option<String> {
+  let (adverbs, verb, rest) = split_vp(vp);
+  if rest == "not" || rest.starts_with("not ") {
+    return None;
+  }
   let base = match verb {
-    "is" | "are" | "was" | "were" => "be".to_string(),
+    "is" | "are" => "be".to_string(),
     "has" => "have".to_string(),
-    "does" => "do".to_string(),
-    "goes" => "go".to_string(),
     "can" => "be able to".to_string(),
-    _ => base_form(verb),
+    _ if verb.ends_with('s') && verb != "was" => base_form(verb),
+    _ => return None,
   };
-  format!("{base}{tail}")
+  Some(join(&[adverbs, &base, rest]))
 }
 
 /// A third-person verb's base form ("carries" to "carry", "votes" to "vote").
 fn base_form(verb: &str) -> String {
+  const SPECIAL: [(&str, &str); 8] = [
+    ("aches", "ache"),
+    ("caches", "cache"),
+    ("belies", "belie"),
+    ("underlies", "underlie"),
+    ("unties", "untie"),
+    ("quizzes", "quiz"),
+    ("focuses", "focus"),
+    ("biases", "bias"),
+  ];
+  if let Some((_, base)) = SPECIAL.iter().find(|(v, _)| *v == verb) {
+    return base.to_string();
+  }
   if let Some(stem) = verb.strip_suffix("ies") {
     // `lies`, `dies`, `ties`: one letter before `ies`; `tries`, `carries`: `y`.
     if stem.chars().count() == 1 {
@@ -271,7 +444,7 @@ fn base_form(verb: &str) -> String {
     } else {
       format!("{stem}y")
     }
-  } else if ["sses", "shes", "ches", "xes", "zes", "oes"]
+  } else if ["sses", "shes", "ches", "xes", "zzes", "tzes", "oes"]
     .iter()
     .any(|e| verb.ends_with(e))
   {
@@ -283,50 +456,112 @@ fn base_form(verb: &str) -> String {
   }
 }
 
-/// `None` when the verb is not a present-tense third-person form (`lost the
-/// case`): its negation cannot be built from the words alone.
+/// Negate a third-person singular verb phrase that follows its subject:
+/// `is X` gives `is not X`, `has X` gives `does not have X`, `can X` gives
+/// `cannot X`, `will X` gives `will not X`, and any other `Vs X` gives
+/// `does not V X` (`deserves POW status` gives `does not deserve POW status`).
+/// `is not X` gives `is X` back.
+///
+/// `None` when the words alone do not give the negation: the verb is not a
+/// present-tense third-person form (`lost the case`), it is `must`, `may` or
+/// the like (`must not` is no denial of `must`), the phrase has `never` or
+/// another adverb that `not` cannot simply go before, or it is `does not V`.
 pub fn negate_vp(vp: &str) -> Option<String> {
-  let (verb, rest) = vp.split_once(' ').map_or((vp, ""), |(v, r)| (v, r));
-  let tail = if rest.is_empty() { String::new() } else { format!(" {rest}") };
-  match verb {
-    "is" | "are" | "was" | "were" => return Some(format!("{verb} not{tail}")),
-    "has" if perfect(rest.split(' ').next().unwrap_or("")) => return Some(format!("has not{tail}")),
-    "has" => return Some(format!("does not have{tail}")),
-    "can" => return Some(format!("cannot{tail}")),
-    "will" | "would" | "should" | "must" | "may" | "might" => {
-      return Some(format!("{verb} not{tail}"));
-    },
-    "does" => return Some(format!("does not do{tail}")),
-    "goes" => return Some(format!("does not go{tail}")),
-    _ => {},
+  let (adverbs, verb, rest) = split_vp(vp);
+  if !adverbs.is_empty() {
+    // "always votes": "does not always vote".
+    if !matches!(adverbs, "always" | "often" | "usually" | "normally" | "regularly")
+      || !verb.ends_with('s')
+      || matches!(verb, "is" | "was" | "has")
+    {
+      return None;
+    }
+    return Some(join(&["does not", adverbs, &base_form(verb), rest]));
   }
-  verb
-    .ends_with('s')
-    .then(|| format!("does not {}{tail}", base_form(verb)))
+  if rest.split(' ').any(|w| w == "never") {
+    return None;
+  }
+  let affirmed = rest.strip_prefix("not ");
+  let negated = |verb: &str, not: &str| Some(affirmed.map_or_else(|| join(&[not, rest]), |r| join(&[verb, r])));
+  match verb {
+    "is" | "are" | "was" | "were" => negated(verb, &format!("{verb} not")),
+    "has" if affirmed.is_some() || perfect(rest) => negated(verb, "has not"),
+    "has" => Some(join(&["does not have", rest])),
+    "can" => negated(verb, "cannot"),
+    "cannot" => Some(join(&["can", rest])),
+    "will" | "would" => negated(verb, &format!("{verb} not")),
+    "does" if affirmed.is_some() => None,
+    _ => verb
+      .ends_with('s')
+      .then(|| join(&["does not", &base_form(verb), &under_not(rest)])),
+  }
+}
+
+/// The rest of a verb phrase after "does not": "sacrifices something" is
+/// denied by "does not sacrifice anything".
+fn under_not(rest: &str) -> String {
+  let mut words: Vec<&str> = rest.split(' ').collect();
+  // Only the verb's own object: what comes later may be inside a clause.
+  for w in words.iter_mut().take(3) {
+    match *w {
+      "something" => *w = "anything",
+      "somebody" => *w = "anybody",
+      "someone" => *w = "anyone",
+      "that" | "who" | "which" | "whether" | "when" | "if" => break,
+      _ => continue,
+    }
+    break;
+  }
+  words.join(" ")
 }
 
 /// Negate a whole sentence by its first auxiliary verb.
 fn negate_sentence(s: &str) -> Option<String> {
-  if !simple_phrase(s) {
+  // "All birds cannot fly" would not deny "all birds can fly".
+  const QUANTIFIED: [&str; 24] = [
+    "all",
+    "any",
+    "anybody",
+    "anyone",
+    "anything",
+    "both",
+    "each",
+    "either",
+    "every",
+    "everybody",
+    "everyone",
+    "everything",
+    "few",
+    "many",
+    "most",
+    "neither",
+    "no",
+    "nobody",
+    "none",
+    "nothing",
+    "only",
+    "some",
+    "somebody",
+    "someone",
+  ];
+  let first = s.split(' ').next().unwrap_or("").to_lowercase();
+  if !simple_phrase(s) || QUANTIFIED.contains(&first.as_str()) || first == "something" || s.split(' ').any(|w| w == "never") {
     return None;
   }
-  let (at, head, repl) = [
-    (" is ", " is not "),
-    (" are ", " are not "),
-    (" has ", " does not have "),
-    (" can ", " cannot "),
-    (" will ", " will not "),
-  ]
-  .into_iter()
-  .filter_map(|(h, r)| s.find(h).map(|i| (i, h, r)))
-  .min_by_key(|(i, _, _)| *i)?;
-  let after = &s[at + head.len()..];
-  let repl = if head == " has " && perfect(after.split(' ').next().unwrap_or("")) {
-    " has not "
-  } else {
-    repl
-  };
-  Some(format!("{}{}{}", &s[..at], repl, after))
+  // "it rains": "it does not rain".
+  if let Some(vp) = s.strip_prefix("it ")
+    && let (adverbs, verb, _) = split_vp(vp)
+    && adverbs.is_empty()
+    && verb.ends_with('s')
+  {
+    return negate_vp(vp).map(|vp| format!("it {vp}"));
+  }
+  let at = [" is ", " are ", " was ", " were ", " has ", " can ", " cannot ", " will "]
+    .into_iter()
+    .filter_map(|v| s.find(v))
+    .min()?;
+  let vp = negate_vp(&s[at + 1..])?;
+  Some(format!("{} {vp}", &s[..at]))
 }
 
 fn noun_of(vp: &str) -> Option<&str> {
@@ -334,9 +569,81 @@ fn noun_of(vp: &str) -> Option<&str> {
     .or_else(|| vp.strip_prefix("is an "))
 }
 
+/// Verb phrases in a row: `votes and drives`, `votes, drives, and sings`.
+fn join_vps(mut vps: Vec<String>, word: &str) -> String {
+  let last = vps.pop().unwrap_or_default();
+  match vps.as_slice() {
+    [] => last,
+    [one] => format!("{one} {word} {last}"),
+    _ => format!("{}, {word} {last}", vps.join(", ")),
+  }
+}
+
+/// A noun phrase about several: "teachers", "members of the party".
+fn plural(noun: &str) -> String {
+  const SPECIAL: [(&str, &str); 14] = [
+    ("person", "people"),
+    ("man", "men"),
+    ("woman", "women"),
+    ("child", "children"),
+    ("foot", "feet"),
+    ("tooth", "teeth"),
+    ("mouse", "mice"),
+    ("life", "lives"),
+    ("wife", "wives"),
+    ("thief", "thieves"),
+    ("hypothesis", "hypotheses"),
+    ("crisis", "crises"),
+    ("criterion", "criteria"),
+    ("phenomenon", "phenomena"),
+  ];
+  const AFTER: [&str; 12] = ["of", "in", "on", "at", "to", "for", "from", "with", "by", "who", "that", "which"];
+  let words: Vec<&str> = noun.split(' ').collect();
+  let head = words
+    .iter()
+    .position(|w| AFTER.contains(w))
+    .unwrap_or(words.len())
+    .saturating_sub(1);
+  let w = words[head];
+  let vowel = |c: char| "aeiou".contains(c);
+  let many = if let Some((_, p)) = SPECIAL.iter().find(|(s, _)| *s == w) {
+    (*p).to_string()
+  } else if let Some(stem) = w
+    .strip_suffix("man")
+    .filter(|s| s.len() > 2 && *s != "hu" && *s != "Ger")
+  {
+    format!("{stem}men")
+  } else if let Some(stem) = w
+    .strip_suffix('y')
+    .filter(|s| !s.ends_with(vowel) && !s.is_empty())
+  {
+    format!("{stem}ies")
+  } else if ["s", "x", "z", "ch", "sh"].iter().any(|e| w.ends_with(e)) {
+    format!("{w}es")
+  } else {
+    format!("{w}s")
+  };
+  let mut out: Vec<&str> = words.clone();
+  out[head] = &many;
+  out.join(" ")
+}
+
+/// A verb phrase said of several: "are teachers", "vote".
+fn plural_vp(vp: &str) -> String {
+  match noun_of(vp) {
+    Some(n) => format!("are {}", plural(n)),
+    None => {
+      let vp = agree("they", vp);
+      vp.strip_suffix(" itself")
+        .map_or(vp.clone(), |v| format!("{v} themselves"))
+    },
+  }
+}
+
 fn type_word(ty: &Type) -> String {
   match ty.kind() {
     TypeKind::Var(n) => {
+      let n = n.trim_end_matches('·');
       let n = n.trim_start_matches('\'');
       if n.chars().count() >= 2 && n.chars().all(char::is_alphabetic) {
         return n.to_string();
@@ -459,6 +766,19 @@ impl<'a> Cx<'a> {
   }
 
   fn sent(&mut self, t: &Term) -> Frag {
+    if let Some((op, k, p)) = self.l.dest_count(t) {
+      return self.count(op, k, p);
+    }
+    if let Some(things) = self.l.dest_distinct(t) {
+      let mut named: Vec<String> = things.into_iter().map(|x| self.text(x)).collect();
+      let last = named.pop().unwrap_or_default();
+      let all = if named.len() > 1 { "all " } else { "" };
+      return Frag {
+        s: format!("{} and {last} are {all}different", named.join(", ")),
+        lv: 1,
+        open: false,
+      };
+    }
     match self.kind(t) {
       K::And(..) => self.group(t, true),
       K::Or(..) => self.group(t, false),
@@ -488,11 +808,12 @@ impl<'a> Cx<'a> {
     self.flatten(t, and, &mut items);
     let fr: Vec<Frag> = items.iter().map(|i| self.sent(i)).collect();
     let (first, word, list) = if and {
-      ("both", "and", "all of")
+      ("both", "and", "all of these hold:")
     } else {
-      ("either", "or", "at least one of")
+      ("either", "or", "at least one of these holds:")
     };
-    let lv = if fr.iter().all(|f| f.lv == 0) { 1 } else { 2 };
+    // A list ends where the sentence does: as an operand it is delimited.
+    let lv = if fr.len() == 2 && fr.iter().all(|f| f.lv == 0) { 1 } else { 2 };
     let s = if let [l, r] = fr.as_slice() {
       let comma = if l.lv == 1 { "," } else { "" };
       format!("{first} {}{comma} {word} {}", wrap(l), wrap(r))
@@ -540,7 +861,7 @@ impl<'a> Cx<'a> {
     if let K::Modal(m, b) = self.kind(a) {
       return self.modal(m, b, true);
     }
-    if matches!(self.kind(a), K::Other) {
+    if matches!(self.kind(a), K::Other) && self.l.dest_count(a).is_none() && self.l.dest_distinct(a).is_none() {
       let at = self.atom(a);
       if let Some(neg) = at.neg {
         return atomf(neg);
@@ -586,8 +907,9 @@ impl<'a> Cx<'a> {
       (false, false) => (false, !inner_neg),
       (false, true) => (true, inner_neg),
     };
-    if let Some((subj, vp)) = self.subject_vp(inner) {
-      let base = base_vp(&vp);
+    if let Some((subj, vp)) = self.subject_vp(inner)
+      && let Some(base) = base_vp(&vp)
+    {
       return atomf(match (oblige, pos) {
         (true, true) => format!("{subj} ought to {base}"),
         (true, false) => format!("{subj} ought not to {base}"),
@@ -615,6 +937,10 @@ impl<'a> Cx<'a> {
     let g = self.gloss(n)?.to_string();
     match args.as_slice() {
       [a] => Some((self.text(a), g)),
+      [a, rest @ ..] if blanks(&g) == rest.len() => {
+        let rest: Vec<String> = rest.iter().map(|x| self.text(x)).collect();
+        Some((self.text(a), fill(&g, &rest)))
+      },
       [a, b] => {
         let (a, b) = (self.text(a), self.text(b));
         Some((a, format!("{g} {b}")))
@@ -633,7 +959,13 @@ impl<'a> Cx<'a> {
     match f.view() {
       View::Free(n, _) | View::Const(n, _) => self.gloss(n).map(str::to_string),
       View::Comb(r, a0) if is_var(a0, x) => match r.view() {
-        View::Free(n, _) | View::Const(n, _) => self.gloss(n).map(|g| format!("{g} itself")),
+        View::Free(n, _) | View::Const(n, _) => self.gloss(n).map(|g| {
+          if blanks(g) == 1 {
+            fill(g, &["itself".to_string()])
+          } else {
+            format!("{g} itself")
+          }
+        }),
         _ => None,
       },
       _ => None,
@@ -646,7 +978,7 @@ impl<'a> Cx<'a> {
     }
     if let K::Not(a) = self.kind(q)
       && let Some(vp) = self.unary_vp(a, x)
-      && let Some(neg) = negate_vp(&vp)
+      && let Some(neg) = self.g.negate_vp(&vp)
     {
       return Qf::Neg(vp, neg);
     }
@@ -667,7 +999,7 @@ impl<'a> Cx<'a> {
       return Some(vp);
     }
     if let K::Not(a) = self.kind(t) {
-      return self.unary_vp(a, x).and_then(|vp| negate_vp(&vp));
+      return self.unary_vp(a, x).and_then(|vp| self.g.negate_vp(&vp));
     }
     None
   }
@@ -680,6 +1012,12 @@ impl<'a> Cx<'a> {
     if let Some(vp) = self.simple_vp(t, x) {
       return Some(vp);
     }
+    let (vps, word) = self.vp_items(t, x)?;
+    Some(join_vps(vps, word))
+  }
+
+  /// The verb phrases about `x` that `t` joins, and the word joining them.
+  fn vp_items(&self, t: &Term, x: &str) -> Option<(Vec<String>, &'static str)> {
     let (and, word) = match self.kind(t) {
       K::And(..) => (true, "and"),
       K::Or(..) => (false, "or"),
@@ -687,15 +1025,11 @@ impl<'a> Cx<'a> {
     };
     let mut items = Vec::new();
     self.flatten(t, and, &mut items);
-    let mut vps = items
+    let vps = items
       .iter()
       .map(|i| self.simple_vp(i, x))
       .collect::<Option<Vec<String>>>()?;
-    let last = vps.pop()?;
-    Some(match vps.len() {
-      1 => format!("{} {word} {last}", vps[0]),
-      _ => format!("{}, {word} {last}", vps.join(", ")),
-    })
+    Some((vps, word))
   }
 
   /// A restriction on `x` that reads as `N`, `that VP`, or `N that VP`.
@@ -793,6 +1127,63 @@ impl<'a> Cx<'a> {
     }
   }
 
+  /// `count x. (…) <= 2`: "at most 2 teachers vote".
+  fn count(&mut self, op: &str, k: u128, p: &Term) -> Frag {
+    let Some((x, v, body)) = self.open(p) else {
+      return self.fallback(p);
+    };
+    let one = k == 1;
+    let word = type_word(v.ty());
+    let (det, one) = match op {
+      "eq" | "le" if k == 0 => ("no".to_string(), true),
+      "eq" => (format!("exactly {k}"), one),
+      "le" => (format!("at most {k}"), one),
+      "lt" => (format!("fewer than {k}"), one),
+      "ge" => (format!("at least {k}"), one),
+      _ => (format!("more than {k}"), one),
+    };
+    let be = if one { "is" } else { "are" };
+    let num = |n: &str| if one { n.to_string() } else { plural(n) };
+    // "teachers", "people that vote" and what the rest says of them.
+    let split = match self.kind(&body) {
+      K::And(g, q) => self
+        .unary_vp(g, &x)
+        .as_deref()
+        .and_then(noun_of)
+        .map(|n| (n.to_string(), q)),
+      _ => None,
+    };
+    let (noun, rest) = match &split {
+      Some((n, q)) => (n.clone(), *q),
+      None => (word, &body),
+    };
+    let s = match self.qform(rest, &x) {
+      Qf::Pos(vp) if split.is_none() && noun_of(&vp).is_some() => {
+        format!("there {be} {det} {}", num(noun_of(&vp).expect("a noun")))
+      },
+      Qf::Pos(_) if self.unary_vp(rest, &x).is_some() => {
+        let vp = self.unary_vp(rest, &x).expect("a verb phrase");
+        format!("{det} {} {}", num(&noun), if one { vp } else { plural_vp(&vp) })
+      },
+      Qf::Neg(_, neg) => format!("there {be} {det} {} that {}", num(&noun), if one { neg } else { plural_vp(&neg) }),
+      _ => match self.vp_items(rest, &x) {
+        Some((vps, word)) => {
+          let vps: Vec<String> = vps
+            .into_iter()
+            .map(|v| if one { v } else { plural_vp(&v) })
+            .collect();
+          format!("there {be} {det} {} that {}", num(&noun), join_vps(vps, word))
+        },
+        None => {
+          let all = self.sent(&body).s;
+          format!("there {be} {det} {} {x} such that {all}", num(&type_word(v.ty())))
+        },
+      },
+    };
+    self.scope.pop();
+    Frag { s, lv: 2, open: true }
+  }
+
   fn exists_text(&mut self, x: &str, word: &str, body: &Term) -> String {
     let (_, _, some) = dets(word);
     let thing = if word == "thing" {
@@ -850,6 +1241,7 @@ impl<'a> Cx<'a> {
     };
     let (subj, obj) = if swap { (b, a) } else { (a, b) };
     let (s, o) = (self.text(subj), self.text(obj));
+    let (yes, no) = (self.g.agree(&s, yes), self.g.agree(&s, no));
     Atom {
       f: atomf(format!("{s} {yes} {o}")),
       neg: Some(format!("{s} {no} {o}")),
@@ -866,8 +1258,8 @@ impl<'a> Cx<'a> {
     if let Some((l, r)) = t.dest_eq() {
       let (a, b) = (self.text(l), self.text(r));
       return Atom {
-        f: atomf(format!("{a} is {b}")),
-        neg: Some(format!("{a} is not {b}")),
+        f: atomf(format!("{a} {} {b}", self.g.agree(&a, "is"))),
+        neg: Some(format!("{a} {} {b}", self.g.agree(&a, "is not"))),
       };
     }
     let (h, args) = spine(t);
@@ -892,21 +1284,73 @@ impl<'a> Cx<'a> {
     match (args.as_slice(), gloss) {
       ([], _) => {
         let s = gloss.map_or_else(|| format!("{} holds", n.replace('_', " ")), str::to_string);
-        let neg = negate_sentence(&s);
+        let neg = self.g.negate_sentence(&s);
         Atom { f: atomf(s), neg }
+      },
+      // "Smith believes that" with a statement, "Ann believes that" with a
+      // person and a statement: the statement comes last.
+      ([first @ .., p], Some(g)) if first.len() < 2 && p.ty().is_bool() && (takes_clause(g) || !first.is_empty()) => {
+        let inner = if matches!(p.view(), View::Free(n, _) if self.scope.iter().any(|v| **v == **n)) {
+          atomf(self.text(p))
+        } else {
+          self.sent(p)
+        };
+        let that = if takes_clause(g) { "" } else { " that" };
+        let body = if inner.lv == 2 && !inner.open { paren(&inner.s) } else { inner.s };
+        let (yes, no) = match first {
+          [a] => {
+            let a = self.text(a);
+            (
+              format!("{a} {}", self.g.agree(&a, g)),
+              self
+                .g
+                .negate_vp(g)
+                .map(|n| format!("{a} {}", self.g.agree(&a, &n))),
+            )
+          },
+          _ => (g.to_string(), None),
+        };
+        let sentence = |s: String| format!("{s}{that} {body}");
+        Atom {
+          f: Frag {
+            s: sentence(yes),
+            lv: 2,
+            open: true,
+          },
+          neg: no.map(sentence),
+        }
+      },
+      // `gives _ to _`: the first argument is the subject, the others fill
+      // the blanks in order.
+      ([a, rest @ ..], Some(g)) if blanks(g) > 0 && blanks(g) == rest.len() => {
+        let a = self.text(a);
+        let rest: Vec<String> = rest.iter().map(|x| self.text(x)).collect();
+        Atom {
+          f: atomf(format!("{a} {}", self.g.agree(&a, &fill(g, &rest)))),
+          neg: self
+            .g
+            .negate_vp(g)
+            .map(|n| format!("{a} {}", self.g.agree(&a, &fill(&n, &rest)))),
+        }
       },
       ([a], Some(g)) => {
         let a = self.text(a);
         Atom {
-          f: atomf(format!("{a} {}", agree(&a, g))),
-          neg: negate_vp(g).map(|n| format!("{a} {}", agree(&a, &n))),
+          f: atomf(format!("{a} {}", self.g.agree(&a, g))),
+          neg: self
+            .g
+            .negate_vp(g)
+            .map(|n| format!("{a} {}", self.g.agree(&a, &n))),
         }
       },
       ([a, b], Some(g)) => {
         let (a, b) = (self.text(a), self.text(b));
         Atom {
-          f: atomf(format!("{a} {} {b}", agree(&a, g))),
-          neg: negate_vp(g).map(|n| format!("{a} {} {b}", agree(&a, &n))),
+          f: atomf(format!("{a} {} {b}", self.g.agree(&a, g))),
+          neg: self
+            .g
+            .negate_vp(g)
+            .map(|n| format!("{a} {} {b}", self.g.agree(&a, &n))),
         }
       },
       ([_, p, w], Some(g)) if p.ty().dest_fun().is_some() => {
@@ -1013,9 +1457,20 @@ impl<'a> Cx<'a> {
         match h.view() {
           View::Free(n, _) | View::Const(n, _) => {
             let name = self.gloss(n).unwrap_or(n);
+            let one = args.len() == 1 && arith(args[0]).is_none();
             let args: Vec<String> = args.iter().map(|a| self.text(a)).collect();
-            let gap = if name.contains(' ') { " " } else { "" };
-            format!("{name}{gap}({})", args.join(", "))
+            // "the father of Ann", "the father of the father of Ann".
+            let leads = [
+              " of", " to", " from", " for", " in", " at", " on", " by", " with", " against", " about", " over", " under", " between",
+              " toward", " before", " after", " behind", " near", " than",
+            ]
+            .iter()
+            .any(|p| name.ends_with(p));
+            match (name.contains(' '), one && leads) {
+              (true, true) => format!("{name} {}", args[0]),
+              (true, false) => format!("{name} ({})", args.join(", ")),
+              (false, _) => format!("{name}({})", args.join(", ")),
+            }
           },
           _ => self.l.print(t),
         }

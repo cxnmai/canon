@@ -9,8 +9,9 @@
 //!   0), which finds multipliers `c_i` with `Σ c_i (R_i - L_i)` a negative
 //!   constant minus nonnegative terms. The kernel replays them: scale, add,
 //!   normalise, and `Σ c_i L_i = Σ c_i R_i + suc K` contradicts `le_wrap`.
-//!   Strict facts become `a + 1 <= b`; nothing else uses integrality, so
-//!   e.g. `2 * x = 1` is not refuted.
+//!   Strict facts become `a + 1 <= b`.
+//! - Whole numbers (`lin_refute_whole`): bounds the facts rule out are turned
+//!   round and added, so `2 * x = 1` is refuted. Not a complete procedure.
 
 use crate::arith::too_big;
 use crate::num::{rhs, strip};
@@ -981,6 +982,107 @@ impl Logic {
     Ok(too_big(self.replay(facts, &mult))?.flatten())
   }
 
+  /// `lin_refute`, then with what holds because numbers are whole: a bound
+  /// that the facts rule out over the fractions gives its opposite, one
+  /// whole number further (`x <= 2` ruled out gives `3 <= x`), which may
+  /// contradict them. So `2 * x = 7` and `2 * x = 2 * y + 1` are refuted.
+  pub(crate) fn lin_refute_whole(&self, facts: &[Thm]) -> R<Option<Thm>> {
+    const MAX_UNKNOWNS: usize = 5;
+    const MAX_CUTS: usize = 12;
+    const MAX_CONSTANTS: usize = 6;
+    if let Some(f) = self.lin_refute(facts)? {
+      return Ok(Some(f));
+    }
+    let o = self.ops()?;
+    let forms = self.diffs(facts)?;
+    let mut unknowns: Vec<Term> = Vec::new();
+    // The coefficients above 1 of each unknown, and the constants.
+    let mut parts: Vec<(Term, BigUint)> = Vec::new();
+    let mut constants: Vec<BigUint> = Vec::new();
+    for f in &forms {
+      if !constants.contains(f.c.magnitude()) {
+        constants.push(f.c.magnitude().clone());
+      }
+      for (x, k) in f.terms.iter().filter(|(_, k)| !k.is_zero()) {
+        if !unknowns.contains(x) {
+          unknowns.push(x.clone());
+        }
+        let part = (x.clone(), k.magnitude().clone());
+        if !part.1.is_one() && !parts.contains(&part) {
+          parts.push(part);
+        }
+      }
+    }
+    // With every coefficient 1 the fractions already tell everything here.
+    if parts.is_empty() || unknowns.len() > MAX_UNKNOWNS {
+      return Ok(None);
+    }
+    let mut tries: Vec<Term> = Vec::new();
+    // `2 * x + 2 * y <= 7` gives `x + y <= 3`: its failure is tried.
+    for f in &forms {
+      let g = f.terms.iter().fold(BigInt::zero(), |g, (_, k)| g.gcd(k));
+      if g <= BigInt::one() || f.c.is_multiple_of(&g) {
+        continue;
+      }
+      let next = f.c.div_floor(&g) + BigInt::one();
+      let side = |sign: Sign| -> R<Term> {
+        let c = if next.sign() == sign {
+          next.magnitude().clone()
+        } else {
+          BigUint::zero()
+        };
+        let mut t = self.numeral_big(&c)?;
+        for (x, k) in f.terms.iter().filter(|(_, k)| k.sign() == sign) {
+          let k = self.numeral_big((k / &g).magnitude())?;
+          t = o.add(&o.mul(&k, x)?, &t)?;
+        }
+        Ok(t)
+      };
+      tries.push(o.le(&side(Sign::Plus)?, &side(Sign::Minus)?)?);
+    }
+    for x in &unknowns {
+      for y in &unknowns {
+        if x != y {
+          tries.push(o.le(x, y)?);
+        }
+      }
+    }
+    for (x, k) in &parts {
+      for c in constants.iter().take(MAX_CONSTANTS) {
+        let t = o.le(x, &self.numeral_big(&(c / k))?)?;
+        if !tries.contains(&t) {
+          tries.push(t);
+        }
+      }
+    }
+    let mut facts = facts.to_vec();
+    let mut cuts = 0;
+    loop {
+      let before = tries.len();
+      let mut left = Vec::new();
+      for t in tries {
+        let mut with = facts.clone();
+        self.lin_facts(&self.thy.assume(&t)?, &mut with)?;
+        let Some(f) = self.lin_refute(&with)? else {
+          left.push(t);
+          continue;
+        };
+        self.lin_facts(&self.not_intro(&self.disch(&t, &f)?)?, &mut facts)?;
+        if let Some(f) = self.lin_refute(&facts)? {
+          return Ok(Some(f));
+        }
+        cuts += 1;
+        if cuts == MAX_CUTS {
+          return Ok(None);
+        }
+      }
+      if left.len() == before {
+        return Ok(None);
+      }
+      tries = left;
+    }
+  }
+
   /// The kernel replay of a certificate `mult` for `facts`.
   fn replay(&self, facts: &[Thm], mult: &[BigInt]) -> R<Option<Thm>> {
     let thy = &self.thy;
@@ -1039,6 +1141,112 @@ impl Logic {
     Ok(Some(self.mp(&self.not_elim(&self.lemma_at("le_wrap", &[&rn, &k])?)?, &bad)?))
   }
 
+  /// `a <= b`.
+  pub(crate) fn num_le(&self, a: &Term, b: &Term) -> R<Term> {
+    self.ops()?.le(a, b)
+  }
+
+  /// Whether these comparisons and negated comparisons exclude each other,
+  /// decided without the kernel (`clash_proof` proves it). Terms arithmetic
+  /// cannot take apart count as unknowns.
+  pub(crate) fn clash(&self, literals: &[&Term]) -> bool {
+    let mut forms = Vec::new();
+    for t in literals {
+      self.literal_forms(t, &mut forms);
+    }
+    farkas(&forms).is_some()
+  }
+
+  /// `⊢ l1 => … => not ln` for literals that `clash`.
+  pub(crate) fn clash_proof(&self, literals: &[&Term]) -> R<Option<Thm>> {
+    let mut facts = Vec::new();
+    for t in literals {
+      self.lin_facts(&self.thy.assume(t)?, &mut facts)?;
+    }
+    let Some(fls) = self.lin_refute(&facts)? else { return Ok(None) };
+    let (last, rest) = literals.split_last().expect("at least one literal");
+    let mut th = self.not_intro(&self.disch(last, &fls)?)?;
+    for t in rest.iter().rev() {
+      th = self.disch(t, &th)?;
+    }
+    Ok(Some(th))
+  }
+
+  /// `l1 => … => not ln`, what `clash_proof` proves.
+  pub(crate) fn clash_term(&self, literals: &[&Term]) -> R<Term> {
+    let (last, rest) = literals.split_last().expect("at least one literal");
+    let mut t = Term::comb(&self.konst("not")?, last)?;
+    for l in rest.iter().rev() {
+      t = self.mk_binop("imp", l, &t)?;
+    }
+    Ok(t)
+  }
+
+  /// `⊢ a <= b => b <= a => a = b`.
+  pub(crate) fn two_bounds(&self, a: &Term, b: &Term) -> R<Thm> {
+    let (ab, ba) = (self.num_le(a, b)?, self.num_le(b, a)?);
+    let both = self.conj(&self.thy.assume(&ab)?, &self.thy.assume(&ba)?)?;
+    let eq = self.mp(&self.lemma_at("le_antisym", &[a, b])?, &both)?;
+    self.disch(&ab, &self.disch(&ba, &eq)?)
+  }
+
+  /// `d >= 0` for each bound the literal `t` states.
+  fn literal_forms(&self, t: &Term, out: &mut Vec<Form>) {
+    let (t, holds) = match t.dest_comb() {
+      Some((n, inner)) if is_const(n, "not") => (inner, false),
+      _ => (t, true),
+    };
+    // `b - a - k`.
+    let mut bound = |a: &Term, b: &Term, k: u8| {
+      let mut f = Form {
+        terms: Vec::new(),
+        c: -BigInt::from(k),
+      };
+      self.add_to_form(b, &BigInt::one(), &mut f);
+      self.add_to_form(a, &-BigInt::one(), &mut f);
+      out.push(f);
+    };
+    if let Some((a, b)) = bin(t, "num_le") {
+      if holds { bound(a, b, 0) } else { bound(b, a, 1) }
+    } else if let Some((a, b)) = bin(t, "num_lt") {
+      if holds { bound(a, b, 1) } else { bound(b, a, 0) }
+    } else if let Some((a, b)) = t.dest_eq()
+      && holds
+    {
+      bound(a, b, 0);
+      bound(b, a, 0);
+    }
+  }
+
+  /// Add `k * t` to `f`.
+  fn add_to_form(&self, t: &Term, k: &BigInt, f: &mut Form) {
+    if let Some(v) = self.numeral_value_big(t) {
+      f.c += k * BigInt::from(v);
+      return;
+    }
+    if let Some((a, b)) = bin(t, "num_add") {
+      self.add_to_form(a, k, f);
+      return self.add_to_form(b, k, f);
+    }
+    if let Some((a, b)) = bin(t, "num_mul") {
+      for (c, x) in [(a, b), (b, a)] {
+        if let Some(v) = self.numeral_value_big(c) {
+          return self.add_to_form(x, &(k * BigInt::from(v)), f);
+        }
+      }
+    }
+    if let Some((s, x)) = t.dest_comb()
+      && is_const(s, "num_suc")
+    {
+      f.c += k;
+      return self.add_to_form(x, k, f);
+    }
+    match f.terms.iter_mut().find(|(y, _)| y == t) {
+      Some((_, j)) => *j += k,
+      None => f.terms.push((t.clone(), k.clone())),
+    }
+  }
+
   /// Whether `t` compares two numbers.
   pub(crate) fn is_comparison(&self, t: &Term) -> bool {
     bin(t, "num_le").is_some()
@@ -1058,7 +1266,7 @@ impl Logic {
     {
       let mut more = facts.to_vec();
       self.lin_facts(&thy.assume(inner)?, &mut more)?;
-      return match self.lin_refute(&more)? {
+      return match self.lin_refute_whole(&more)? {
         Some(f) => Ok(Some(self.not_intro(&self.disch(inner, &f)?)?)),
         None => Ok(None),
       };
@@ -1075,7 +1283,7 @@ impl Logic {
     let neg = Term::comb(&o.not, goal)?;
     let mut more = facts.to_vec();
     self.lin_facts(&thy.assume(&neg)?, &mut more)?;
-    match self.lin_refute(&more)? {
+    match self.lin_refute_whole(&more)? {
       Some(f) => Ok(Some(self.ccontr(goal, &f)?)),
       None => Ok(None),
     }

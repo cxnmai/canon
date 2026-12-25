@@ -13,6 +13,8 @@ pub struct Flags {
   pub fix: bool,
   pub questions: bool,
   pub proof: bool,
+  /// The verdicts for a program (`json`) instead of rows.
+  pub json: bool,
   /// Colour for the terminal; plain by default.
   pub style: Style,
 }
@@ -24,6 +26,7 @@ impl Flags {
       fix: true,
       questions: true,
       proof: true,
+      json: false,
       style: Style::PLAIN,
     }
   }
@@ -41,6 +44,8 @@ impl Flags {
 pub struct Row {
   /// `Label` or `Label [Reading, …]`.
   pub head: String,
+  pub label: String,
+  pub readings: Vec<String>,
   pub verdict: &'static str,
   /// Shown after the verdict: how sure a proved goal is.
   pub sure: String,
@@ -56,22 +61,42 @@ pub struct Row {
   pub fix: Vec<String>,
   pub questions: Vec<String>,
   pub proof: Vec<String>,
+  /// With `--why`, by themselves: the lines the verdict rests on, those of
+  /// them the source does not state, and the counterexample.
+  pub uses: Vec<String>,
+  pub unsourced: Vec<String>,
+  pub model: Vec<String>,
+}
+
+/// The rows of every goal of `f`, or of the goal `only`, each with its entry.
+pub fn rows(f: &mut Loaded, flags: Flags, only: Option<&str>) -> Result<Vec<(usize, Row)>, String> {
+  let mut out = Vec::new();
+  for i in 0..f.entries.len() {
+    let Kindof::Goal(g) = &f.entries[i].kind else {
+      continue;
+    };
+    if only.is_some_and(|l| l != g.label) {
+      continue;
+    }
+    let label = g.label.clone();
+    let rows = if g.weighed {
+      weighed::run(f, i, flags)?
+    } else {
+      deductive::run(f, i, flags)?
+    };
+    out.extend(
+      rows
+        .into_iter()
+        .map(|r| (i, Row { label: label.clone(), ..r })),
+    );
+  }
+  Ok(out)
 }
 
 /// Check every goal of `f`; print one row each, plus the parts `flags` ask
 /// for. Returns whether every expectation held.
 pub fn check(f: &mut Loaded, flags: Flags, out: &mut String) -> Result<bool, String> {
-  let mut rows: Vec<Row> = Vec::new();
-  for i in 0..f.entries.len() {
-    let Kindof::Goal(g) = &f.entries[i].kind else {
-      continue;
-    };
-    if g.weighed {
-      rows.extend(weighed::run(f, i, flags)?);
-    } else {
-      rows.extend(deductive::run(f, i, flags)?);
-    }
-  }
+  let rows: Vec<Row> = rows(f, flags, None)?.into_iter().map(|(_, r)| r).collect();
   let head_w = rows.iter().map(|r| r.head.len()).max().unwrap_or(0);
   let verdict_w = rows
     .iter()

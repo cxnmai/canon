@@ -163,7 +163,7 @@ fn readable_output_and_errors() {
     p("(x : bool) = (f : 'a)")
       .unwrap_err()
       .msg
-      .contains("do not fit")
+      .contains("`=` joins two of the same kind, but `x` is a statement and `f` is a 'a")
   );
 }
 

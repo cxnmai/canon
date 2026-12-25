@@ -208,7 +208,8 @@ Canon offers the options without choosing for you.
 ## An exception about one thing
 
 A rule over everything, `every x. ...`, is weighed once for each named
-thing of its type. An `unl` can use the rule's own variable, by the name the
+thing of its type when something stated can defeat it. A bird that does not
+fly defeats "birds fly" for that bird and no other. An `unl` can use the rule's own variable, by the name the
 rule gave it, to defeat the rule only for the things it holds for:
 
 ```cn
@@ -234,12 +235,12 @@ thing, and each is labelled in the output: `Design, for the eye`.
 ```output check --why example.cn
 WatchMade  accepted     Paley's watch was designed.
   Accepted: 1 line of support stands. 1 critical question is still open and counts in its favour (`--questions` lists it).
-  Not used: Eye and Design, for the eye.
+  Not used: Eye.
 
 EyeMade    unsupported  The eye was designed.
   Unsupported: every line of support is taken out; its opposite is not accepted either.
   Lines of support: via Design, for the eye: taken out by the exception to Design, for the eye (The eye grew by itself, without a maker).
-  Not used: Watch and Design, for Paley's watch.
+  Not used: Watch.
 
 example.cn: all expectations met.
 ```
@@ -249,10 +250,93 @@ reason to believe the eye was designed, but nothing shows it was not.
 `rfte` is met by `rejected`, `unsupported`, `refuted` and `does not follow`,
 so the file meets its expectations.
 
+A premise can say there is a thing without naming it. The rule is weighed
+for that thing too, which Canon calls after the premise:
+
+```cn
+'bird pingu: Pingu
+'bird -> bool young: is young
+'bird -> bool flies: flies
+rule Fly: every x : 'bird. flies x
+prem Pingu: not flies pingu
+prem Other: some x. young x
+clm Some: some x. young x and flies x
+```
+
+```output check --why
+Some  accepted  Some bird that is young flies.
+  Accepted: 1 line of support stands.
+  Not used: Pingu.
+
+example.cn: all expectations met.
+```
+
+## Kinds of argument
+
+Arguments of one kind are open to the same questions: is the expert biased,
+are the two cases really alike? Write the kind once, as a definition with
+gaps (`canon docs define`), and give its exceptions with `unl`. Every rule
+that uses the definition then has them:
+
+```cn
+'person ann: Ann
+'person bo: Bo
+'person -> bool expert: is an expert on the matter
+'person -> bool biased: has a stake in the answer
+safe: the bridge is safe
+annsays: Ann says that the bridge is safe
+bosays: Bo says that the bridge is not safe
+def testimony := \w : 'person. \said : bool. \c : bool. expert w and said => c
+unl testimony: biased w
+prem Both: expert ann and expert bo
+prem Said: annsays and bosays
+prem Stake: biased bo
+rule Ann: testimony ann annsays safe
+rule Bo: testimony bo bosays (not safe)
+clm Safe: safe
+```
+
+```output check --why
+Safe  accepted  The bridge is safe.
+  Accepted: 1 line of support stands. 1 critical question is still open and counts in its favour (`--questions` lists it).
+
+example.cn: all expectations met.
+```
+
+The exception uses the gap's name, `w`, and each rule fills it with its own
+person. The rule can also be about everything: `rule R: every p. testimony p
+(...) (...)`. `canon docs rules --example schemes` prints a file with some
+common kinds, to copy or to `use`.
+
+## Choosing lines with `from`
+
+`from` limits a weighed goal to the lines it names, objections included, and
+an earlier `clm` can be one of them (`canon docs goals`):
+
+```cn
+bird: Tweety is a bird
+penguin: Tweety is a penguin
+flies: Tweety flies
+prem Bird: bird
+prem Penguin: penguin
+rule Fly: bird => flies
+rule Swim: penguin => not flies
+qstn All: flies
+clm Only from Bird, Fly: flies
+```
+
+```output check
+All   undecided  Tweety flies.
+Only  accepted   Tweety flies.
+example.cn: all expectations met.
+```
+
+A preference or an `unl` comes along with the lines it is about.
+
 ## Limits
 
-- A rule over everything reaches only the things the file names. A
-  universe with more things than it names is not weighed.
+- A rule over everything reaches only the things the file names or says
+  there are. A universe with more things than that is not weighed.
 - Weighing ignores confidences (`canon docs confidence`): a premise is an
   argument, however sure you are of it.
 - Readings combine as in deduction: a weighed goal is checked under every

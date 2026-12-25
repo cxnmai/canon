@@ -1,26 +1,34 @@
 //! A `.cn` file parsed and validated into terms, in file order. Every command
-//! starts here; nothing in this module runs a prover.
+//! starts here. Only `a - b` calls the prover, to see that it is not below zero.
 
-use crate::syntax::{Stmt, split_source, statements};
+use crate::minus;
+use crate::shared::{Placed, expand};
+use crate::syntax::{Stmt, split_source};
 use canon_argue::{Exception, Item, Kind, Status, Theory};
 use canon_audit::Premise;
 use canon_kernel::{Term, Type, View};
 use canon_logic::english::Glosses;
-use canon_logic::{Deontic, Logic};
+use canon_logic::{Deontic, Logic, Side};
 use canon_syntax::{Percent, parse_type};
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 /// The built-in premise of a file that uses `ought`, `may` or `always`: the
 /// case's duties can all be met together (some situation meets all of them).
-pub const SERIAL: &str = "D";
+pub const SERIAL: &str = "Duties";
 
 /// The built-in premise of a file that uses chances: there are cases at all
 /// (the cells' total weight is positive).
-pub const CASES: &str = "C";
+pub const CASES: &str = "Chances";
+
+/// The built-in premise of a file that uses `time`: times are in a line. The
+/// mark keeps the file from having a premise of this name.
+pub const TIMES: &str = "Times·";
 
 /// Whether `label` names a built-in premise, not one the file states.
 pub fn is_builtin(l: &Logic, label: &str) -> bool {
-  (label == SERIAL && l.deontic().is_some()) || (label == CASES && l.chances().is_some())
+  (label == SERIAL && l.deontic().is_some()) || (label == CASES && l.chances().is_some()) || label == TIMES
 }
 
 /// The modal words, and the hidden words a file using them gets.
@@ -32,6 +40,8 @@ pub struct Word {
   pub line: usize,
   pub name: String,
   pub ty: Type,
+  /// Taken with a whole file (`use words.cn`), so it need not be used.
+  pub shared: bool,
 }
 
 /// What a goal expects: `clm` to hold, `rfte` not to, `qstn`
@@ -77,11 +87,12 @@ pub enum Kindof {
     confidence: Option<Percent>,
     statement: Term,
   },
-  /// `rule` or `obj`.
-  Defeasible(Item),
+  /// `rule` or `obj`, and the reading a rule belongs to.
+  Defeasible(Item, Option<String>),
   /// `unl`, with the rule variables its statement uses (`unl Design: alive x`);
   /// without any it defeats every instance of the rule.
-  Unless(Exception, Vec<String>),
+  /// An exception inherited from a definition follows the reading that used it.
+  Unless(Exception, Vec<String>, Option<String>),
   Prefer {
     stronger: String,
     weaker: String,
@@ -104,6 +115,9 @@ pub struct Loaded {
   pub entries: Vec<Entry>,
   /// Which group rates a narrower group's rate takes over from.
   pub narrowings: Vec<Narrowing>,
+  /// Claims already settled on behalf of goals that use them, by entry and
+  /// readings (`deductive::settled`).
+  pub settled: RefCell<BTreeMap<(usize, Choice), Option<crate::deductive::Settled>>>,
 }
 
 /// A premise and the reading it belongs to (`None`: every reading).
@@ -113,6 +127,14 @@ pub struct Declared<'a> {
   pub reading: Option<&'a str>,
   pub statement: &'a Term,
 }
+
+/// The most instances a rule is weighed in when only what contradicts it
+/// calls for instances.
+const MAX_INSTANCES: usize = 64;
+
+// Explicit exceptions cannot fall back to a single rule. Bound their
+// expansion too, since preference ranking needs a square matrix.
+const MAX_EXPLICIT_INSTANCES: usize = 1024;
 
 /// The most combinations of readings one goal is checked under.
 pub const MAX_COMBINATIONS: usize = 16;
@@ -235,6 +257,45 @@ impl Loaded {
     })
   }
 
+  /// Whether the file quotes its source anywhere, so that a premise without a
+  /// quote is one the source does not state.
+  pub fn quotes(&self) -> bool {
+    self.entries.iter().any(|e| e.source.is_some())
+  }
+
+  /// Whether entry `e` is a premise or rule the quoted source does not state.
+  pub fn supplied(&self, e: &Entry) -> bool {
+    e.source.is_none()
+      && self.quotes()
+      && match &e.kind {
+        Kindof::Premise { label, .. } => !self.builtin(label) && !applied(label),
+        Kindof::Defeasible(i, _) => i.kind == Kind::Rule,
+        _ => false,
+      }
+  }
+
+  /// Which of the lines `used` (by label) the quoted source does not state.
+  pub fn unsourced(&self, used: &[&str], upto: usize, choice: &Choice) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for e in self.entries[..upto].iter().filter(|e| self.supplied(e)) {
+      let (label, reading) = match &e.kind {
+        Kindof::Premise { label, reading, .. } => (label, reading),
+        Kindof::Defeasible(i, r) => (&i.label, r),
+        _ => continue,
+      };
+      if reading
+        .as_ref()
+        .is_some_and(|r| choice.iter().any(|(l, picked)| l == label && picked != r))
+      {
+        continue;
+      }
+      if used.contains(&label.as_str()) && !out.contains(label) {
+        out.push(label.clone());
+      }
+    }
+    out
+  }
+
   /// Premises declared before entry `upto`.
   pub fn premises(&self, upto: usize) -> Vec<Declared<'_>> {
     self.entries[..upto]
@@ -253,11 +314,96 @@ impl Loaded {
   }
 
   /// Everything a weighed goal at entry `upto` weighs under `choice`. A rule
-  /// whose exceptions name its variables is weighed one instance per named
-  /// thing, so an exception defeats only the instances it holds for.
-  pub fn theory(&self, upto: usize, choice: &Choice) -> Result<Theory, String> {
-    let (th, per) = self.theory_of(upto, |p| p.visible(choice));
+  /// over everything that something stated can defeat is weighed one instance
+  /// per named thing, so what defeats it for one thing leaves it standing for
+  /// the others.
+  pub fn theory(&self, upto: usize, goal: &Goal, choice: &Choice) -> Result<Theory, String> {
+    let Some(names) = &goal.from else {
+      let (th, per) = self.theory_of(upto, |p| p.visible(choice));
+      return self.instantiate(th, &per);
+    };
+    for name in names {
+      let known = self.lemma(upto, name)?.is_some()
+        || self.entries[..upto].iter().any(|e| match &e.kind {
+          Kindof::Premise { label, .. } => label == name,
+          Kindof::Defeasible(i, _) => i.label == *name,
+          _ => false,
+        });
+      if !known {
+        return Err(format!("no premise, rule, objection or claim `{name}` before this line"));
+      }
+    }
+    // Attackers have to be named like everything else.
+    let named = |label: &str| {
+      names
+        .iter()
+        .any(|n| n == label || n == base(label) && applied(label))
+    };
+    let (mut th, per) = self.theory_of(upto, |p| (named(p.label) || self.builtin(p.label)) && p.visible(choice));
+    th.exceptions.retain(|x| named(&x.rule));
+    th.preferences.retain(|(a, b)| named(a) && named(b));
+    for name in names {
+      if let Some(j) = self.lemma(upto, name)?
+        && crate::deductive::settled(self, j, choice)?.is_some()
+        && let Kindof::Goal(g) = &self.entries[j].kind
+      {
+        th.items.push(Item {
+          label: g.label.clone(),
+          kind: Kind::Premise,
+          statement: g.claim.clone(),
+        });
+      }
+    }
     self.instantiate(th, &per)
+  }
+
+  /// The entry of the claim `name` stated before entry `upto`, which a goal
+  /// may take as a premise by naming it after `from`.
+  pub fn lemma(&self, upto: usize, name: &str) -> Result<Option<usize>, String> {
+    let Some(j) = self.entries[..upto]
+      .iter()
+      .position(|e| matches!(&e.kind, Kindof::Goal(g) if g.label == name))
+    else {
+      return Ok(None);
+    };
+    let Kindof::Goal(g) = &self.entries[j].kind else {
+      unreachable!("a goal")
+    };
+    if g.expect != Expect::Holds {
+      return Err(format!(
+        "`{name}` is a `{}`, which is not expected to hold; only a `clm` can be used after `from`",
+        g.expect.keyword()
+      ));
+    }
+    if g.weighed {
+      return Err(format!(
+        "`{name}` weighs rules, so it is not proved; only a claim proved from premises can be used after `from`"
+      ));
+    }
+    Ok(Some(j))
+  }
+
+  /// The labels a goal with this `from` list rests on, those behind the
+  /// claims it names included; `None`: everything above it.
+  fn reach(&self, upto: usize, from: Option<&[String]>) -> Option<BTreeSet<String>> {
+    // A claim can be shared by many steps. Follow its dependencies once,
+    // rather than once per path through the proof.
+    let mut out = BTreeSet::new();
+    let mut pending = vec![(upto, from?)];
+    while let Some((limit, names)) = pending.pop() {
+      for name in names {
+        if out.insert(base(name).to_string())
+          && let Ok(Some(j)) = self.lemma(limit, name)
+          && let Kindof::Goal(g) = &self.entries[j].kind
+        {
+          match g.from.as_deref() {
+            Some(next) => pending.push((j, next)),
+            None => out.extend(self.premises(j).iter().map(|p| base(p.label).to_string())),
+          }
+        }
+      }
+    }
+    Some(out)
   }
 
   /// Everything stated before entry `upto`, every reading at once, rules as
@@ -297,8 +443,23 @@ impl Loaded {
           kind: if applied(label) { Kind::Rule } else { Kind::Premise },
           statement: statement.clone(),
         }),
-        Kindof::Defeasible(i) => th.items.push(i.clone()),
-        Kindof::Unless(x, vars) => {
+        Kindof::Defeasible(i, reading) => {
+          if keep(&Declared {
+            label: &i.label,
+            reading: reading.as_deref(),
+            statement: &i.statement,
+          }) {
+            th.items.push(i.clone());
+          }
+        },
+        Kindof::Unless(x, vars, reading) => {
+          if !keep(&Declared {
+            label: &x.rule,
+            reading: reading.as_deref(),
+            statement: &x.statement,
+          }) {
+            continue;
+          }
           if !vars.is_empty() {
             per.push((x.label.clone(), vars.clone()));
           }
@@ -311,8 +472,23 @@ impl Loaded {
     (th, per)
   }
 
-  /// `th` with each rule that has exceptions about its variables (`per`:
-  /// exception label and the variables it names) replaced by its instances
+  /// Whether something else stated shows that rule `it` does not hold for
+  /// everything.
+  fn defeasible(&self, th: &Theory, it: &Item) -> Result<bool, String> {
+    let e = |x: canon_logic::LogicError| format!("{x:?}");
+    let others: Vec<Term> = th
+      .items
+      .iter()
+      .filter(|o| o.label != it.label)
+      .map(|o| o.statement.clone())
+      .collect();
+    let denied = self.l.opposite(&it.statement).map_err(e)?;
+    Ok(self.l.prove(&others, &denied).map_err(e)?.is_some())
+  }
+
+  /// `th` with each rule that can be defeated for some thing (it has
+  /// exceptions about its variables, `per`: exception label and the variables
+  /// it names; or other statements contradict it) replaced by its instances
   /// over the named things of each such variable's type, and its exceptions
   /// and preferences carried over to each instance. An instance reads
   /// `Design, for the eye`.
@@ -323,6 +499,13 @@ impl Loaded {
     let mut split: Vec<(String, Vec<String>)> = Vec::new();
     // Per instance label: what each variable of the rule stands for there.
     let mut stands: Vec<(String, Vec<(String, Term)>)> = Vec::new();
+    // The things premises speak of without naming them.
+    let mut spoken: Vec<(&str, Vec<Word>, Term)> = Vec::new();
+    for it in th.items.iter().filter(|i| i.kind == Kind::Premise) {
+      if let Some((things, body)) = unnamed(&it.label, &it.statement)? {
+        spoken.push((&it.label, things.into_iter().map(|(w, _)| w).collect(), body));
+      }
+    }
     for it in &th.items {
       let named: Vec<&Vec<String>> = th
         .exceptions
@@ -330,14 +513,19 @@ impl Loaded {
         .filter(|x| x.rule == it.label)
         .filter_map(|x| per.iter().find(|(l, _)| *l == x.label).map(|(_, v)| v))
         .collect();
-      if it.kind != Kind::Rule || named.is_empty() {
+      let (chain, body) = if it.kind == Kind::Rule {
+        peel(&it.statement)?
+      } else {
+        (Vec::new(), it.statement.clone())
+      };
+      let contested = !chain.is_empty() && self.defeasible(&th, it)?;
+      if named.is_empty() && !contested {
         out.items.push(it.clone());
         continue;
       }
-      let (chain, body) = peel(&it.statement)?;
       let used: Vec<&(String, Term)> = chain
         .iter()
-        .filter(|(h, _)| named.iter().any(|v| v.contains(h)))
+        .filter(|(h, _)| contested || named.iter().any(|v| v.contains(h)))
         .collect();
       if named
         .iter()
@@ -345,18 +533,51 @@ impl Loaded {
       {
         return Err(format!("rule {}: an exception names a variable the rule does not open with", it.label));
       }
-      let mut tuples: Vec<Vec<&Word>> = vec![Vec::new()];
+      // Check each reading before substituting, even if there are no
+      // named things of the type used by this reading.
+      for x in th.exceptions.iter().filter(|x| x.rule == it.label) {
+        if let Some((_, vars)) = per.iter().find(|(l, _)| *l == x.label) {
+          let mut free = BTreeSet::new();
+          x.statement.free_vars(&mut free);
+          for (h, v) in &used {
+            if vars.contains(h) && free.iter().any(|(n, ty)| **n == **h && *ty != *v.ty()) {
+              return Err(format!(
+                "rule {}: the exception needs `{h}` to have the same type in every reading",
+                it.label
+              ));
+            }
+          }
+        }
+      }
+      // Count before allocating the Cartesian product. A later empty
+      // dimension makes the whole product empty.
+      let candidates = || {
+        self
+          .words
+          .iter()
+          .chain(spoken.iter().flat_map(|(_, things, _)| things))
+      };
+      let mut size = 1usize;
       for (_, v) in &used {
-        let View::Free(_, ty) = v.view() else {
-          unreachable!("opened with a free variable")
-        };
+        size = size.saturating_mul(candidates().filter(|w| w.ty == *v.ty()).count());
+      }
+      if named.is_empty() && (size == 0 || size > MAX_INSTANCES) {
+        out.items.push(it.clone());
+        continue;
+      }
+      if size > MAX_EXPLICIT_INSTANCES {
+        return Err(format!(
+          "rule {}: the exception would require more than {MAX_EXPLICIT_INSTANCES} instances",
+          it.label
+        ));
+      }
+      let mut tuples: Vec<Vec<&Word>> = if size == 0 { Vec::new() } else { vec![Vec::new()] };
+      for (_, v) in &used {
         tuples = tuples
           .into_iter()
           .flat_map(|t| {
-            self
-              .words
-              .iter()
-              .filter(|w| w.ty == *ty)
+            candidates()
+              .filter(|w| w.ty == *v.ty())
               .map(move |w| t.iter().copied().chain([w]).collect())
           })
           .collect();
@@ -416,7 +637,27 @@ impl Loaded {
         stands.push((label.clone(), consts));
         labels.push(label);
       }
+      // A rule that wins over something may also support a claim about
+      // everything.
+      if named.is_empty() && th.preferences.iter().any(|(s, _)| *s == it.label) {
+        out.items.push(it.clone());
+        labels.push(it.label.clone());
+      }
       split.push((it.label.clone(), labels));
+    }
+    // A rule applied to such a thing needs the premise to be about it.
+    let applied_to = |w: &Word| {
+      stands.iter().any(|(_, c)| {
+        c.iter()
+          .any(|(_, t)| matches!(t.view(), View::Free(n, _) if **n == *w.name))
+      })
+    };
+    for (label, things, body) in &spoken {
+      if things.iter().any(applied_to)
+        && let Some(it) = out.items.iter_mut().find(|i| i.label == *label)
+      {
+        it.statement = body.clone();
+      }
     }
     let of = |label: &str| -> Vec<String> {
       split
@@ -459,18 +700,25 @@ impl Loaded {
   /// the readings the goal picks.
   pub fn ambiguities(&self, upto: usize, picks: &[String], from: Option<&[String]>) -> Vec<Ambiguity> {
     let mut out: Vec<Ambiguity> = Vec::new();
-    for p in self.premises(upto) {
-      let Some(r) = p.reading else { continue };
-      match out.iter_mut().find(|a| a.label == base(p.label)) {
-        Some(a) if !a.readings.iter().any(|x| x == r) => a.readings.push(r.to_string()),
+    for e in &self.entries[..upto] {
+      let (label, Some(r)) = (match &e.kind {
+        Kindof::Premise { label, reading, .. } => (base(label), reading),
+        Kindof::Defeasible(i, reading) => (i.label.as_str(), reading),
+        _ => continue,
+      }) else {
+        continue;
+      };
+      match out.iter_mut().find(|a| a.label == label) {
+        Some(a) if !a.readings.contains(r) => a.readings.push(r.clone()),
         Some(_) => {},
         None => out.push(Ambiguity {
-          label: base(p.label).to_string(),
-          readings: vec![r.to_string()],
+          label: label.to_string(),
+          readings: vec![r.clone()],
         }),
       }
     }
-    out.retain(|a| a.readings.len() > 1 && from.is_none_or(|names| names.iter().any(|n| base(n) == a.label)));
+    let reach = self.reach(upto, from);
+    out.retain(|a| a.readings.len() > 1 && reach.as_ref().is_none_or(|names| names.contains(&a.label)));
     for a in &mut out {
       let picked: Vec<String> = a
         .readings
@@ -545,6 +793,17 @@ impl Loaded {
               })
               .copied(),
           );
+          if let Some(j) = self
+            .lemma(upto, name)
+            .map_err(|x| format!("line {line}: {x}"))?
+            && let Kindof::Goal(g) = &self.entries[j].kind
+          {
+            out.push(Declared {
+              label: &g.label,
+              reading: None,
+              statement: &g.claim,
+            });
+          }
           if out.len() == before {
             return Err(format!("line {line}: no premise `{name}` before this line"));
           }
@@ -596,12 +855,20 @@ impl Loaded {
           .map(|p| p.statement.clone())
           .collect()
       });
-      if self
-        .l
-        .prove(plain, &n.cond)
-        .map_err(|x| format!("{x:?}"))?
-        .is_some()
-      {
+      let follows = |t: &Term| -> Result<bool, String> {
+        Ok(
+          self
+            .l
+            .prove(plain, t)
+            .map_err(|x| format!("{x:?}"))?
+            .is_some(),
+        )
+      };
+      let narrower = match &n.inside {
+        None => true,
+        Some((there, back)) => follows(there)? && !follows(back)?,
+      };
+      if narrower && follows(&n.cond)? {
         out.push(broader);
       }
     }
@@ -626,6 +893,66 @@ fn formula_error(e: canon_logic::LogicError) -> String {
     canon_logic::LogicError::Unsupported(m) => m,
     other => format!("{other:?}"),
   }
+}
+
+/// The error `e` about `formula`, stated at line `n` of `src`, with the line
+/// it is in and a mark under the place.
+fn at_place(e: canon_logic::LogicError, src: &str, n: usize, formula: &str) -> String {
+  let pos = match &e {
+    canon_logic::LogicError::Parse(p) => Some(p.at),
+    _ => None,
+  };
+  let msg = formula_error(e);
+  match pos.and_then(|p| place(src, n, formula, p)) {
+    Some(shown) => format!("{msg}\n{shown}"),
+    None => msg,
+  }
+}
+
+/// The source line holding byte `pos` of the formula of the statement at line
+/// `n`, and under it a mark at that byte. The formula was put together from
+/// lines without their comments and indentation, so what is not a space is
+/// counted off in the source.
+fn place(src: &str, n: usize, formula: &str, pos: usize) -> Option<String> {
+  let mut left = formula
+    .get(..pos)?
+    .chars()
+    .filter(|c| !c.is_whitespace())
+    .count();
+  let at_end = formula[pos..].trim().is_empty();
+  let mut head = true;
+  let mut last: Option<(&str, usize)> = None;
+  let shown = |line: &str, col: usize| {
+    let before: String = line
+      .chars()
+      .take(col)
+      .map(|c| if c == '\t' { '\t' } else { ' ' })
+      .collect();
+    format!("  {}\n  {before}^", line.trim_end())
+  };
+  for raw in src.lines().skip(n - 1) {
+    let line = raw.split("--").next().unwrap_or(raw);
+    let mut chars = line.chars().enumerate().peekable();
+    while let Some((col, c)) = chars.next() {
+      if head {
+        // The formula starts after the statement's `:` or `:=`.
+        if c == ':' {
+          head = false;
+          chars.next_if(|(_, c)| *c == '=');
+        }
+      } else if !c.is_whitespace() {
+        if left == 0 && !at_end {
+          return Some(shown(raw, col));
+        }
+        left = left.saturating_sub(1);
+        last = Some((raw, col + 1));
+        if left == 0 && at_end {
+          return Some(shown(raw, col + 1));
+        }
+      }
+    }
+  }
+  last.map(|(line, col)| shown(line, col))
 }
 
 /// Whether `t` has a binder over `ty`.
@@ -656,6 +983,20 @@ fn mentions_numbers(text: &str) -> bool {
 /// Whether a formula uses chances: `chance`, `given` or a percentage.
 fn mentions_chances(text: &str) -> bool {
   text.contains('%') || tokens(text).any(|w| w == "chance" || w == "given")
+}
+
+/// The most things a formula may say are `distinct` at once; 0 if it does not.
+fn differing(text: &str) -> usize {
+  let words: Vec<&str> = tokens(text).filter(|w| !w.is_empty()).collect();
+  match words.iter().position(|w| *w == "distinct") {
+    Some(i) => (words.len() - i - 1).max(2),
+    None => 0,
+  }
+}
+
+/// Whether a formula counts: `count x. (…)`.
+fn mentions_counts(text: &str) -> bool {
+  tokens(text).any(|w| w == "count")
 }
 
 /// Whether `label` names a group rate applied to one thing (`Most:ann`).
@@ -716,7 +1057,7 @@ fn replace(t: &Term, subs: &[(&str, &Term)]) -> Result<Term, String> {
     View::Comb(f, x) => {
       let (f2, x2) = (replace(f, subs)?, replace(x, subs)?);
       if matches!(f2.view(), View::Abs(..)) && !matches!(f.view(), View::Abs(..)) {
-        let (v, body) = open(&f2, &[&x2])?;
+        let (v, body) = open(&f2, &[&x2], &[])?;
         let View::Free(name, _) = v.view() else {
           unreachable!("opened with a free variable")
         };
@@ -726,7 +1067,10 @@ fn replace(t: &Term, subs: &[(&str, &Term)]) -> Result<Term, String> {
     },
     View::Abs(..) => {
       let with: Vec<&Term> = subs.iter().map(|(_, w)| *w).collect();
-      let (v, body) = open(t, &with)?;
+      // Opening the binder must also avoid the *keys* of the
+      // substitution. Otherwise an inner x is replaced along with the
+      // outer x when a definition or rule is applied.
+      let (v, body) = open(t, &with, subs)?;
       Term::abs(&v, &replace(&body, subs)?).map_err(e)
     },
   }
@@ -734,7 +1078,7 @@ fn replace(t: &Term, subs: &[(&str, &Term)]) -> Result<Term, String> {
 
 /// The body of the abstraction `t`, opened with a variable named like its own
 /// that nothing in `t` or `also` uses.
-fn open(t: &Term, also: &[&Term]) -> Result<(Term, Term), String> {
+fn open(t: &Term, also: &[&Term], subs: &[(&str, &Term)]) -> Result<(Term, Term), String> {
   let View::Abs(hint, _) = t.view() else { unreachable!("an abstraction") };
   let mut used = BTreeSet::new();
   t.free_vars(&mut used);
@@ -742,7 +1086,7 @@ fn open(t: &Term, also: &[&Term]) -> Result<(Term, Term), String> {
     a.free_vars(&mut used);
   }
   let mut name = hint.to_string();
-  while used.iter().any(|(n, _)| **n == *name) {
+  while used.iter().any(|(n, _)| **n == *name) || subs.iter().any(|(key, _)| *key == name) {
     name.push('\'');
   }
   t.dest_abs(&name)
@@ -760,11 +1104,222 @@ pub(crate) fn peel(t: &Term) -> Result<(Vec<(String, Term)>, Term), String> {
     && let View::Abs(hint, _) = lam.view()
   {
     let hint = hint.to_string();
-    let (v, inner) = open(lam, &[])?;
+    let (v, inner) = open(lam, &[], &[])?;
     chain.push((hint, v));
     body = inner;
   }
   Ok((chain, body))
+}
+
+/// Unnamed things, each with what it is called in English, and what is said
+/// of them.
+type Unnamed = (Vec<(Word, String)>, Term);
+
+/// The things a premise `some x. φ` says there are, each with a name of its
+/// own (`x·S` for premise `S`), what each is called in English, and `φ` of
+/// them; `None` for any other statement.
+fn unnamed(label: &str, statement: &Term) -> Result<Option<Unnamed>, String> {
+  let e = |x: canon_kernel::KernelError| format!("{x:?}");
+  let mut things = Vec::new();
+  let mut body = statement.clone();
+  while let Some((k, lam)) = body.dest_comb()
+    && matches!(k.view(), View::Const(c, _) if &**c == "exists")
+    && let View::Abs(hint, ty) = lam.view()
+    && let canon_kernel::TypeKind::Var(sort) = ty.kind()
+  {
+    let name = format!("{hint}·{label}");
+    let called = format!("the {sort} {label} speaks of");
+    let (_, inner) = lam.dest_abs(&name).expect("an abstraction").map_err(e)?;
+    let word = Word {
+      line: 0,
+      name,
+      ty: ty.clone(),
+      shared: true,
+    };
+    things.push((word, hint.to_string(), called));
+    body = inner;
+  }
+  let several = things.len() > 1;
+  Ok((!things.is_empty()).then(|| {
+    let things = things
+      .into_iter()
+      .map(|(w, hint, called)| (w, if several { format!("{called} as {hint}") } else { called }))
+      .collect();
+    (things, body)
+  }))
+}
+
+/// An exception of a definition with gaps, for every rule that uses it.
+struct Scheme {
+  name: String,
+  /// The gaps, as they stand in `statement`.
+  gaps: Vec<Term>,
+  statement: Term,
+}
+
+/// A rule that is a definition with its gaps filled: `rule R: expert ann rain`,
+/// or `rule R: every x. expert x rain`.
+struct Use {
+  rule: String,
+  reading: Option<String>,
+  name: String,
+  /// What fills the gaps; the rule's own variables go by the names it wrote.
+  args: Vec<Term>,
+  vars: Vec<(String, Term)>,
+}
+
+impl Scheme {
+  /// The error is one about the formula, or a text of its own.
+  fn new(
+    l: &mut Logic,
+    frees: &[(String, Type)],
+    abbreviations: &[(String, Term)],
+    name: String,
+    rhs: &Term,
+    formula: &str,
+  ) -> Result<Scheme, Result<canon_logic::LogicError, String>> {
+    let mut gaps: Vec<(String, Type)> = Vec::new();
+    let mut body = rhs.clone();
+    while let View::Abs(hint, _) = body.view() {
+      let hint = hint.to_string();
+      let (v, inner) = open(&body, &[], &[]).map_err(Err)?;
+      gaps.push((hint, v.ty().clone()));
+      body = inner;
+    }
+    // A gap is written over a word of the same name, as in the definition.
+    let with: Vec<(String, Type)> = gaps
+      .iter()
+      .cloned()
+      .chain(
+        frees
+          .iter()
+          .filter(|(f, _)| !gaps.iter().any(|(g, _)| g == f))
+          .cloned(),
+      )
+      .collect();
+    let t = l.parse_with(formula, &with).map_err(Ok)?;
+    let hidden: Vec<(String, Term)> = abbreviations
+      .iter()
+      .filter(|(a, _)| !gaps.iter().any(|(g, _)| g == a))
+      .cloned()
+      .collect();
+    let t = unfold(&t, &hidden).map_err(Err)?;
+    if !t.ty().is_bool() {
+      return Err(Err(format!("the exception to `{name}` is not a statement (type bool)")));
+    }
+    if minus::subtracts(&t) || has_modal(&t) {
+      return Err(Err(format!(
+        "the exception to `{name}` uses `-`, ought, may or always, which the exceptions of a definition cannot do yet"
+      )));
+    }
+    let statement = l.count(&t, Side::Assumed).map_err(Ok)?;
+    let gaps = gaps
+      .iter()
+      .map(|(g, ty)| Term::free(g, ty.clone()).map_err(|x| Err(format!("{x:?}"))))
+      .collect::<Result<_, _>>()?;
+    Ok(Scheme { name, gaps, statement })
+  }
+
+  /// The exception for the rule `u`, with the rule's variables it uses.
+  fn applied<'a>(&self, u: &'a Use) -> Option<(&'a Use, Term, Vec<String>)> {
+    if u.name != self.name || u.args.len() != self.gaps.len() {
+      return None;
+    }
+    // All gaps at once: what fills one may be named like another.
+    let subs: Vec<(&str, &Term)> = self
+      .gaps
+      .iter()
+      .zip(&u.args)
+      .filter_map(|(g, a)| match g.view() {
+        View::Free(n, _) => Some((&**n, a)),
+        _ => None,
+      })
+      .collect();
+    let t = replace(&self.statement, &subs).ok()?;
+    let mut free = BTreeSet::new();
+    t.free_vars(&mut free);
+    let vars = u
+      .vars
+      .iter()
+      .filter(|(_, v)| {
+        free
+          .iter()
+          .any(|(n, ty)| matches!(v.view(), View::Free(m, t) if m == n && t == ty))
+      })
+      .map(|(h, _)| h.clone())
+      .collect();
+    Some((u, t, vars))
+  }
+}
+
+impl Use {
+  fn of(raw: &Term, rule: String, reading: Option<String>) -> Result<Option<Use>, String> {
+    let (vars, body) = peel(raw)?;
+    let mut args = Vec::new();
+    let mut head = &body;
+    while let Some((f, x)) = head.dest_comb() {
+      args.push(x.clone());
+      head = f;
+    }
+    args.reverse();
+    let (View::Free(name, _) | View::Const(name, _)) = head.view() else {
+      return Ok(None);
+    };
+    Ok(Some(Use {
+      rule,
+      reading,
+      name: name.to_string(),
+      args,
+      vars,
+    }))
+  }
+}
+
+/// The next exception to `rule`, after those in `entries` and `more`.
+fn exception(entries: &[Entry], more: &[Entry], usage: &Use, statement: Term, vars: Vec<String>, line: usize, source: Option<String>) -> Entry {
+  let rule = usage.rule.clone();
+  let k = entries
+    .iter()
+    .chain(more)
+    .filter(|e| matches!(&e.kind, Kindof::Unless(x, ..) if x.rule == rule))
+    .count()
+    + 1;
+  Entry {
+    line,
+    source,
+    kind: Kindof::Unless(
+      Exception {
+        label: format!("{rule}#{k}"),
+        rule,
+        statement,
+      },
+      vars,
+      usage.reading.clone(),
+    ),
+  }
+}
+
+/// `times are in a line`: of two different times one is before the other.
+fn in_a_line() -> Result<Term, canon_kernel::KernelError> {
+  let ty = Type::var(canon_syntax::TIME);
+  let bool = Type::bool();
+  let before = Term::free(canon_syntax::BEFORE, Type::fun(ty.clone(), Type::fun(ty.clone(), bool.clone())?)?)?;
+  let [t, u, v] = ["t", "u", "v"].map(|n| Term::free(n, ty.clone()));
+  let (t, u, v) = (t?, u?, v?);
+  let lt = |a: &Term, b: &Term| Term::comb(&Term::comb(&before, a)?, b);
+  let two = Type::fun(bool.clone(), Type::fun(bool.clone(), bool.clone())?)?;
+  let op = |c: &str, a: &Term, b: &Term| Term::comb(&Term::comb(&Term::constant(c, two.clone())?, a)?, b);
+  let every = |x: &Term, p: &Term| {
+    let lam = Term::abs(x, p)?;
+    Term::comb(&Term::constant("forall", Type::fun(lam.ty().clone(), Type::bool())?)?, &lam)
+  };
+  let not = Term::constant("not", Type::fun(bool.clone(), bool)?)?;
+  let never = every(&t, &Term::comb(&not, &lt(&t, &t)?)?)?;
+  let chain = op("imp", &op("and", &lt(&t, &u)?, &lt(&u, &v)?)?, &lt(&t, &v)?)?;
+  let chain = every(&t, &every(&u, &every(&v, &chain)?)?)?;
+  let line = op("or", &Term::mk_eq(&t, &u)?, &op("or", &lt(&t, &u)?, &lt(&u, &t)?)?)?;
+  let line = every(&t, &every(&u, &line)?)?;
+  op("and", &never, &op("and", &chain, &line)?)
 }
 
 /// A definition over declared words is an abbreviation: each use of its name
@@ -782,6 +1337,8 @@ struct Rate {
   /// The group's condition and what most of it does (or does not do), at the thing.
   cond: Option<Term>,
   event: Term,
+  /// The condition of any member of the kind (`MEMBER`), if there is one.
+  any: Option<(Term, Term)>,
   /// What applying the rate concludes and how sure that is; `None` when the
   /// rate is not decisive (50% or in between, or too doubtful).
   applied: Option<(Term, Percent)>,
@@ -797,6 +1354,10 @@ pub struct Narrowing {
   pub narrower: (String, Option<String>),
   /// The narrower group's condition, at the thing.
   pub cond: Term,
+  /// When its condition does not contain the broader one as written: that
+  /// every member of it is in the broader group, for the premises to prove,
+  /// and the other way round, which they must not.
+  pub inside: Option<(Term, Term)>,
 }
 
 /// Apply each group rate (`chance x. (votes x given teacher x) = 80%`) to
@@ -806,6 +1367,9 @@ pub struct Narrowing {
 /// a doubtful one applies nothing, but still counts as the narrower group's
 /// rate. Which rate a thing takes is decided per goal (`Loaded::selected`),
 /// by the returned `Narrowing`s.
+/// Any member of a group, in what the premises have to prove of it.
+const MEMBER: &str = "member·";
+
 fn apply_rates(l: &Logic, words: &[Word], entries: &mut Vec<Entry>) -> Result<Vec<Narrowing>, String> {
   const HALF: Percent = Percent { mantissa: 50, decimals: 0 };
   let mut rates: Vec<Rate> = Vec::new();
@@ -850,7 +1414,17 @@ fn apply_rates(l: &Logic, words: &[Word], entries: &mut Vec<Entry>) -> Result<Ve
         },
         None => None,
       };
+      let any = {
+        let (v, body) = lam
+          .dest_abs(MEMBER)
+          .expect("abstraction")
+          .map_err(|x| format!("{x:?}"))?;
+        cond
+          .as_ref()
+          .and(body.dest_comb().map(|(_, a)| (v.clone(), a.clone())))
+      };
       rates.push(Rate {
+        any,
         src,
         thing: w.name.clone(),
         cond,
@@ -885,6 +1459,27 @@ fn apply_rates(l: &Logic, words: &[Word], entries: &mut Vec<Entry>) -> Result<Ve
           broader: (format!("{}:{}", key(entries, r.src).0, r.thing), key(entries, r.src).1),
           narrower: key(entries, s.src),
           cond: c.clone(),
+          inside: None,
+        });
+      } else if s.thing == r.thing
+        && s.event == r.event
+        && s.src != r.src
+        && let (Some(c), Some((v, few)), Some((_, many))) = (&s.cond, &s.any, &r.any)
+        && !ps.iter().all(|x| pr.contains(x))
+        && few.ty() == many.ty()
+      {
+        let every = |p: &Term, q: &Term| -> Result<Term, String> {
+          let all = Term::abs(v, &l.mk_binop("imp", p, q).map_err(|x| format!("{x:?}"))?).map_err(|x| format!("{x:?}"))?;
+          let ty = Type::fun(all.ty().clone(), Type::bool()).map_err(|x| format!("{x:?}"))?;
+          Term::constant("forall", ty)
+            .and_then(|k| Term::comb(&k, &all))
+            .map_err(|x| format!("{x:?}"))
+        };
+        narrowings.push(Narrowing {
+          broader: (format!("{}:{}", key(entries, r.src).0, r.thing), key(entries, r.src).1),
+          narrower: key(entries, s.src),
+          cond: c.clone(),
+          inside: Some((every(few, many)?, every(many, few)?)),
         });
       }
     }
@@ -918,8 +1513,8 @@ fn chances(l: &mut Logic, entries: &mut [Entry]) -> Result<Entry, String> {
   for en in entries.iter() {
     match &en.kind {
       Kindof::Premise { statement: t, .. }
-      | Kindof::Defeasible(Item { statement: t, .. })
-      | Kindof::Unless(Exception { statement: t, .. }, _)
+      | Kindof::Defeasible(Item { statement: t, .. }, _)
+      | Kindof::Unless(Exception { statement: t, .. }, ..)
       | Kindof::Goal(Goal { claim: t, .. }) => stmts.push((en.line, t)),
       Kindof::Def { name, rhs } if l.uses_chances(rhs) => {
         return Err(format!(
@@ -949,8 +1544,8 @@ fn chances(l: &mut Logic, entries: &mut [Entry]) -> Result<Entry, String> {
   for en in entries.iter_mut() {
     let (t, claim) = match &mut en.kind {
       Kindof::Premise { statement: t, .. }
-      | Kindof::Defeasible(Item { statement: t, .. })
-      | Kindof::Unless(Exception { statement: t, .. }, _) => (t, false),
+      | Kindof::Defeasible(Item { statement: t, .. }, _)
+      | Kindof::Unless(Exception { statement: t, .. }, ..) => (t, false),
       Kindof::Goal(Goal { claim: t, .. }) => (t, true),
       Kindof::Def { .. } | Kindof::Prefer { .. } => continue,
     };
@@ -977,7 +1572,7 @@ fn formula_text(stmt: &Stmt, n: usize) -> &str {
     Stmt::Def(_, body) | Stmt::Premise { body, .. } | Stmt::Defeasible { body, .. } | Stmt::Unless { body, .. } | Stmt::Goal { body, .. } => {
       split_source(body, n).map_or(body.as_str(), |(f, _)| f)
     },
-    Stmt::Prefer { .. } => "",
+    Stmt::Prefer { .. } | Stmt::Use { .. } => "",
   }
 }
 
@@ -1050,8 +1645,8 @@ fn lift(l: &mut Logic, words: &[Word], entries: &mut [Entry]) -> Result<Entry, S
   for e in entries.iter() {
     match &e.kind {
       Kindof::Premise { statement: t, .. }
-      | Kindof::Defeasible(Item { statement: t, .. })
-      | Kindof::Unless(Exception { statement: t, .. }, _)
+      | Kindof::Defeasible(Item { statement: t, .. }, _)
+      | Kindof::Unless(Exception { statement: t, .. }, ..)
       | Kindof::Goal(Goal { claim: t, .. }) => under_duty(t, false, &mut duty_words),
       Kindof::Def { .. } | Kindof::Prefer { .. } => {},
     }
@@ -1072,8 +1667,8 @@ fn lift(l: &mut Logic, words: &[Word], entries: &mut [Entry]) -> Result<Entry, S
   for en in entries.iter_mut() {
     let t = match &mut en.kind {
       Kindof::Premise { statement: t, .. }
-      | Kindof::Defeasible(Item { statement: t, .. })
-      | Kindof::Unless(Exception { statement: t, .. }, _)
+      | Kindof::Defeasible(Item { statement: t, .. }, _)
+      | Kindof::Unless(Exception { statement: t, .. }, ..)
       | Kindof::Goal(Goal { claim: t, .. }) => t,
       Kindof::Def { .. } | Kindof::Prefer { .. } => continue,
     };
@@ -1093,8 +1688,36 @@ fn lift(l: &mut Logic, words: &[Word], entries: &mut [Entry]) -> Result<Entry, S
   })
 }
 
+/// The readings of one label are its alternatives, so no two labels share one.
+fn reading_is_free(entries: &[Entry], reading: Option<&str>, label: &str, n: usize) -> Result<(), String> {
+  let Some(r) = reading else { return Ok(()) };
+  let other = entries.iter().find_map(|e| match &e.kind {
+    Kindof::Premise {
+      label: l2,
+      reading: Some(r2),
+      ..
+    } if r2 == r && l2 != label => Some(("premise", l2)),
+    Kindof::Defeasible(i, Some(r2)) if r2 == r && i.label != label => Some(("rule", &i.label)),
+    _ => None,
+  });
+  match other {
+    Some((kind, other)) => Err(format!(
+      "line {n}: reading `{r}` already belongs to {kind} `{other}`; the readings of one {kind} are its alternatives, \
+       so name the readings of `{label}` differently"
+    )),
+    None => Ok(()),
+  }
+}
+
 /// Parse and validate `src`. Errors name the line and stop everything.
+#[cfg(test)]
 pub fn load(src: &str) -> Result<Loaded, String> {
+  load_in(src, Path::new("."), &[])
+}
+
+/// `load`, looking up the files it uses in the folder `dir`; `open` are the
+/// files that led here.
+pub fn load_in(src: &str, dir: &Path, open: &[PathBuf]) -> Result<Loaded, String> {
   let mut l = Logic::new_classical().map_err(|e| format!("{e:?}"))?;
   let mut frees: Vec<(String, Type)> = Vec::new();
   let mut abbreviations: Vec<(String, Term)> = Vec::new();
@@ -1102,7 +1725,31 @@ pub fn load(src: &str) -> Result<Loaded, String> {
   let mut words = Vec::new();
   let mut entries: Vec<Entry> = Vec::new();
   let mut weighs = false;
-  let stmts = statements(src)?;
+  let placed = expand(src, dir, open)?;
+  let whole: BTreeSet<usize> = crate::syntax::statements(src)?
+    .iter()
+    .filter(|(_, s)| matches!(s, Stmt::Use { only: None, .. }))
+    .map(|(n, _)| *n)
+    .collect();
+  let stmts: Vec<(usize, Stmt)> = placed
+    .into_iter()
+    .map(|Placed { line, stmt, .. }| (line, stmt))
+    .collect();
+  let timed = stmts
+    .iter()
+    .any(|(n, s)| tokens(formula_text(s, *n)).any(|w| w == "time"));
+  if timed {
+    for (sym, c) in [("<", "num_lt"), ("<=", "num_le")] {
+      if !l.nota.is_symbol(sym) {
+        l.nota
+          .infix
+          .push((sym.into(), c.into(), 40, canon_syntax::Assoc::None));
+      }
+    }
+  }
+  // The exceptions of the definitions a rule may use (`unl expert: …`).
+  let mut schemes: Vec<Scheme> = Vec::new();
+  let mut uses: Vec<Use> = Vec::new();
   let deontic = stmts
     .iter()
     .any(|(n, s)| !matches!(s, Stmt::Word { .. }) && tokens(formula_text(s, *n)).any(|w| MODALS.contains(&w)));
@@ -1116,6 +1763,21 @@ pub fn load(src: &str) -> Result<Loaded, String> {
   if chancy {
     l.add_chances().map_err(|e| format!("chances: {e:?}"))?;
   }
+  let counting = stmts
+    .iter()
+    .any(|(n, s)| !matches!(s, Stmt::Word { .. }) && mentions_counts(formula_text(s, *n)));
+  if counting {
+    l.add_counts().map_err(|e| format!("count: {e:?}"))?;
+  }
+  let several = stmts
+    .iter()
+    .map(|(n, s)| differing(formula_text(s, *n)))
+    .max()
+    .unwrap_or(0);
+  if several > 0 {
+    l.add_distinct(several)
+      .map_err(|e| format!("distinct: {e:?}"))?;
+  }
   for (n, stmt) in stmts {
     let text = formula_text(&stmt, n);
     if l.nums().is_none() && mentions_numbers(text) {
@@ -1127,7 +1789,7 @@ pub fn load(src: &str) -> Result<Loaded, String> {
         .iter()
         .filter_map(|e| match &e.kind {
           Kindof::Premise { label, .. } => Some(label.clone()),
-          Kindof::Defeasible(i) => Some(i.label.clone()),
+          Kindof::Defeasible(i, _) => Some(i.label.clone()),
           _ => None,
         })
         .collect()
@@ -1137,14 +1799,30 @@ pub fn load(src: &str) -> Result<Loaded, String> {
         .iter()
         .any(|e| matches!(&e.kind, Kindof::Goal(g) if g.label == label))
     };
-    let bool_body = |l: &Logic, frees: &[(String, Type)], body: &str, what: &str| {
+    // What `a - b` may rely on: the premises above, whatever the reading.
+    let above: Vec<Term> = entries
+      .iter()
+      .filter_map(|e| match &e.kind {
+        Kindof::Premise {
+          reading: None, statement, ..
+        } => Some(statement.clone()),
+        _ => None,
+      })
+      .collect();
+    let bool_body = |l: &mut Logic, frees: &[(String, Type)], body: &str, what: &str, side: Side| {
       let (formula, source) = split_source(body, n)?;
       let t = l
         .parse_with(formula, frees)
-        .map_err(|e| format!("line {n}: {}", formula_error(e)))
+        .map_err(|e| format!("line {n}: {}", at_place(e, src, n, formula)))
         .and_then(|t| unfold(&t, &abbreviations).map_err(|x| format!("line {n}: {x}")))?;
       if !t.ty().is_bool() {
-        return Err(format!("line {n}: {what} is not a statement (type bool)"));
+        let more = match t.ty().dest_fun() {
+          Some((a, _)) => {
+            format!(": it still needs an argument (type `{}`)", canon_syntax::print_type(a))
+          },
+          _ => String::new(),
+        };
+        return Err(format!("line {n}: {what} is not a statement (type bool){more}"));
       }
       if modal_in_chance(&t) {
         return Err(format!(
@@ -1152,13 +1830,23 @@ pub fn load(src: &str) -> Result<Loaded, String> {
            not about what is required in a situation; write the duty outside, like `chance (sick) > 50% => ought treat`"
         ));
       }
-      if let Some(num) = l.nums().map(|x| &x.ty)
-        && binds(&t, num)
-      {
-        return Err(format!(
-          "line {n}: {what} quantifies over numbers (`every`/`some` over a `num`), which is not supported yet"
-        ));
+      let (t, needs) = minus::without(l, &t).map_err(|x| format!("line {n}: {x}"))?;
+      for (need, said) in needs {
+        let known: Vec<Term> = above
+          .iter()
+          .filter(|t| !has_modal(t) && !l.uses_chances(t))
+          .cloned()
+          .collect();
+        if l.prove(&known, &need).map_err(formula_error)?.is_none() {
+          return Err(format!(
+            "line {n}: {what} takes away more than there may be: `-` needs `{said}` here, and the premises above do not give it; \
+             state it, like `prem Enough: {said}`"
+          ));
+        }
       }
+      let t = l
+        .count(&t, side)
+        .map_err(|e| format!("line {n}: {}", formula_error(e)))?;
       Ok::<_, String>((t, source.map(str::to_string)))
     };
     let (kind, source) = match stmt {
@@ -1177,9 +1865,30 @@ pub fn load(src: &str) -> Result<Loaded, String> {
         let ty = parse_type(&ty, &l.thy).map_err(|e| format!("line {n}: {e}"))?;
         frees.push((name.clone(), ty.clone()));
         if let Some(g) = gloss {
+          let (g, form) = match g.split_once('|') {
+            Some((g, form)) => (g.trim().to_string(), Some(form.trim().to_string())),
+            None => (g, None),
+          };
+          if let Some(form) = form {
+            let statement = result_type(&ty).is_bool();
+            if g.is_empty() || form.is_empty() || form.contains('|') {
+              return Err(format!("line {n}: a meaning has one other form after `|`, like `votes | does not vote`"));
+            }
+            if !statement && form != "they" {
+              return Err(format!(
+                "line {n}: `{name}` is a name, so the only other form its meaning takes is `they`, for a name of several things: `{g} | they`"
+              ));
+            }
+            glosses.1.insert(g.clone(), form);
+          }
           glosses.0.insert(name.clone(), g);
         }
-        words.push(Word { line: n, name, ty });
+        words.push(Word {
+          line: n,
+          name,
+          ty,
+          shared: whole.contains(&n),
+        });
         continue;
       },
       Stmt::Def(name, body) => {
@@ -1191,8 +1900,16 @@ pub fn load(src: &str) -> Result<Loaded, String> {
         }
         let rhs = l
           .parse_with(&body, &frees)
-          .map_err(|e| format!("line {n}: {}", formula_error(e)))
+          .map_err(|e| format!("line {n}: {}", at_place(e, src, n, &body)))
           .and_then(|t| unfold(&t, &abbreviations).map_err(|x| format!("line {n}: {x}")))?;
+        if minus::subtracts(&rhs) {
+          return Err(format!(
+            "line {n}: definition `{name}` uses `-`, which definitions cannot do; write the sum on the other side"
+          ));
+        }
+        let rhs = l
+          .count(&rhs, Side::Both)
+          .map_err(|e| format!("line {n}: {}", formula_error(e)))?;
         if has_modal(&rhs) {
           return Err(format!(
             "line {n}: definition `{name}` uses ought, may or always, which definitions cannot do yet; state it as a premise"
@@ -1218,27 +1935,13 @@ pub fn load(src: &str) -> Result<Loaded, String> {
       } => {
         let clash = entries.iter().any(|e| match &e.kind {
           Kindof::Premise { label: l2, reading: r2, .. } => *l2 == label && (r2.is_none() || reading.is_none() || *r2 == reading),
-          Kindof::Defeasible(i) => i.label == label,
+          Kindof::Defeasible(i, _) => i.label == label,
           _ => false,
         }) || goal_named(&entries, &label);
         if clash {
           return Err(format!("line {n}: premise `{label}` is already declared for this reading"));
         }
-        if let Some(r) = &reading
-          && let Some(other) = entries.iter().find_map(|e| match &e.kind {
-            Kindof::Premise {
-              label: l2,
-              reading: Some(r2),
-              ..
-            } if r2 == r && *l2 != label => Some(l2),
-            _ => None,
-          })
-        {
-          return Err(format!(
-            "line {n}: reading `{r}` already belongs to premise `{other}`; the readings of one premise are its alternatives, \
-             so name the readings of `{label}` differently"
-          ));
-        }
+        reading_is_free(&entries, reading.as_deref(), &label, n)?;
         if deontic && label == SERIAL {
           return Err(format!(
             "line {n}: `{SERIAL}` names the built-in premise that every duty can be met together; choose another label"
@@ -1249,7 +1952,7 @@ pub fn load(src: &str) -> Result<Loaded, String> {
             "line {n}: `{CASES}` names the built-in premise that chances are shares of some cases; choose another label"
           ));
         }
-        let (statement, source) = bool_body(&l, &frees, &body, &format!("premise `{label}`"))?;
+        let (statement, source) = bool_body(&mut l, &frees, &body, &format!("premise `{label}`"), Side::Assumed)?;
         (
           Kindof::Premise {
             label,
@@ -1260,17 +1963,76 @@ pub fn load(src: &str) -> Result<Loaded, String> {
           source,
         )
       },
-      Stmt::Defeasible { kind, label, body } => {
-        if labels(&entries).contains(&label) || goal_named(&entries, &label) {
+      Stmt::Defeasible { kind, label, reading, body } => {
+        let clash = entries.iter().any(|e| match &e.kind {
+          Kindof::Premise { label: l2, .. } => *l2 == label,
+          Kindof::Defeasible(i, r2) => i.label == label && (r2.is_none() || reading.is_none() || *r2 == reading || i.kind != kind),
+          _ => false,
+        }) || goal_named(&entries, &label);
+        if clash {
           return Err(format!("line {n}: `{label}` is already declared"));
         }
-        let (statement, source) = bool_body(&l, &frees, &body, &format!("`{label}`"))?;
+        reading_is_free(&entries, reading.as_deref(), &label, n)?;
+        let (statement, source) = bool_body(&mut l, &frees, &body, &format!("`{label}`"), Side::Assumed)?;
         weighs = true;
-        (Kindof::Defeasible(Item { label, kind, statement }), source)
+        if kind == Kind::Rule {
+          let (formula, _) = split_source(&body, n)?;
+          let raw = l.parse_with(formula, &frees).map_err(formula_error)?;
+          if let Some(u) = Use::of(&raw, label.clone(), reading.clone())? {
+            let mut mine = vec![Entry {
+              line: n,
+              source,
+              kind: Kindof::Defeasible(Item { label, kind, statement }, reading),
+            }];
+            if schemes.iter().any(|s| s.name == u.name)
+              && let Some((v, _)) = u
+                .vars
+                .iter()
+                .find(|(v, _)| frees.iter().any(|(f, _)| f == v))
+            {
+              return Err(format!(
+                "line {n}: the rule's variable `{v}` is named like a word, which would mix them up in the exceptions of `{}`; rename it",
+                u.name
+              ));
+            }
+            for (rule, statement, vars) in schemes.iter().filter_map(|s| s.applied(&u)) {
+              mine.push(exception(&entries, &mine, rule, statement, vars, n, None));
+            }
+            entries.extend(mine);
+            uses.push(u);
+            continue;
+          }
+        }
+        (Kindof::Defeasible(Item { label, kind, statement }, reading), source)
+      },
+      Stmt::Use { .. } => unreachable!("replaced by what it brings"),
+      Stmt::Unless { rule, body } if crate::syntax::is_word_name(&rule) => {
+        let (formula, source) = split_source(&body, n)?;
+        let Some(rhs) = entries.iter().find_map(|e| match &e.kind {
+          Kindof::Def { name, rhs } if *name == rule => Some(rhs.clone()),
+          _ => None,
+        }) else {
+          return Err(format!("line {n}: `unl {rule}`: no definition `{rule}` before this line"));
+        };
+        let scheme = Scheme::new(&mut l, &frees, &abbreviations, rule, &rhs, formula).map_err(|x| {
+          let x = match x {
+            Ok(e) => at_place(e, src, n, formula),
+            Err(x) => x,
+          };
+          format!("line {n}: {x}")
+        })?;
+        let source = source.map(str::to_string);
+        let mut late = Vec::new();
+        for (rule, statement, vars) in uses.iter().filter_map(|u| scheme.applied(u)) {
+          late.push(exception(&entries, &late, rule, statement, vars, n, source.clone()));
+        }
+        entries.extend(late);
+        schemes.push(scheme);
+        continue;
       },
       Stmt::Unless { rule, body } => {
         let Some(rule_statement) = entries.iter().find_map(|e| match &e.kind {
-          Kindof::Defeasible(i) if i.label == rule && i.kind == Kind::Rule => Some(&i.statement),
+          Kindof::Defeasible(i, _) if i.label == rule && i.kind == Kind::Rule => Some(&i.statement),
           _ => None,
         }) else {
           return Err(format!("line {n}: `unl {rule}`: no rule `{rule}` declared before this line"));
@@ -1289,8 +2051,12 @@ pub fn load(src: &str) -> Result<Loaded, String> {
           }
         }
         let with: Vec<(String, Type)> = frees.iter().cloned().chain(bound.iter().cloned()).collect();
-        let (statement, source) = bool_body(&l, &with, &body, "the exception").map_err(|msg| {
-          match msg
+        let (statement, source) = bool_body(&mut l, &with, &body, "the exception", Side::Assumed).map_err(|msg| {
+          let (msg, shown) = match msg.split_once('\n') {
+            Some((m, s)) => (m.to_string(), format!("\n{s}")),
+            None => (msg, String::new()),
+          };
+          let said = match msg
             .split_once("unknown name ")
             .and_then(|(_, r)| r.split_once(';'))
           {
@@ -1310,7 +2076,8 @@ pub fn load(src: &str) -> Result<Loaded, String> {
               }
             ),
             None => msg,
-          }
+          };
+          format!("{said}{shown}")
         })?;
         let mut mentioned = BTreeSet::new();
         statement.free_vars(&mut mentioned);
@@ -1321,7 +2088,7 @@ pub fn load(src: &str) -> Result<Loaded, String> {
           .collect();
         let k = entries
           .iter()
-          .filter(|e| matches!(&e.kind, Kindof::Unless(x, _) if x.rule == rule))
+          .filter(|e| matches!(&e.kind, Kindof::Unless(x, ..) if x.rule == rule))
           .count()
           + 1;
         (
@@ -1332,6 +2099,7 @@ pub fn load(src: &str) -> Result<Loaded, String> {
               statement,
             },
             vars,
+            None,
           ),
           source,
         )
@@ -1344,6 +2112,9 @@ pub fn load(src: &str) -> Result<Loaded, String> {
               "line {n}: `pref`: no premise, rule or objection `{label}` declared before this line"
             ));
           }
+        }
+        if stronger == weaker {
+          return Err(format!("line {n}: `pref`: `{stronger}` cannot be stronger than itself"));
         }
         (Kindof::Prefer { stronger, weaker }, None)
       },
@@ -1358,18 +2129,15 @@ pub fn load(src: &str) -> Result<Loaded, String> {
         if labels(&entries).contains(&label) || goal_named(&entries, &label) {
           return Err(format!("line {n}: `{label}` is already declared"));
         }
-        if weighs && from.is_some() {
-          return Err(format!("line {n}: `{label}`: a goal weighing rules and objections takes no `from` list"));
-        }
         for r in &readings {
           if !entries
             .iter()
-            .any(|e| matches!(&e.kind, Kindof::Premise { reading: Some(x), .. } if x == r))
+            .any(|e| matches!(&e.kind, Kindof::Premise { reading: Some(x), .. } | Kindof::Defeasible(_, Some(x)) if x == r))
           {
             return Err(format!("line {n}: no premise belongs to reading `{r}`"));
           }
         }
-        let (claim, source) = bool_body(&l, &frees, &body, &format!("`{label}`"))?;
+        let (claim, source) = bool_body(&mut l, &frees, &body, &format!("`{label}`"), Side::Denied)?;
         let expect = match (question, refute) {
           (true, _) => Expect::Nothing,
           (false, true) => Expect::Fails,
@@ -1390,6 +2158,27 @@ pub fn load(src: &str) -> Result<Loaded, String> {
     };
     entries.push(Entry { line: n, source, kind });
   }
+  if timed {
+    let statement = in_a_line().map_err(|e| format!("times: {e:?}"))?;
+    entries.insert(
+      0,
+      Entry {
+        line: 0,
+        source: None,
+        kind: Kindof::Premise {
+          label: TIMES.into(),
+          reading: None,
+          confidence: None,
+          statement,
+        },
+      },
+    );
+    if !glosses.0.is_empty() {
+      glosses
+        .0
+        .insert(canon_syntax::BEFORE.into(), "is before".into());
+    }
+  }
   // Chances come first: a comparison of chances says nothing about the
   // situation, so it becomes a statement about hidden weights that duties
   // leave alone.
@@ -1403,11 +2192,26 @@ pub fn load(src: &str) -> Result<Loaded, String> {
     let serial = lift(&mut l, &words, &mut entries)?;
     for n in &mut narrowings {
       n.cond = l.lift(&n.cond).map_err(formula_error)?;
+      if let Some((there, back)) = &mut n.inside {
+        *there = l.lift(there).map_err(formula_error)?;
+        *back = l.lift(back).map_err(formula_error)?;
+      }
     }
     entries.insert(0, serial);
   }
   if let Some(cases) = cases {
     entries.insert(0, cases);
+  }
+  if !glosses.0.is_empty() {
+    for e in &entries {
+      if let Kindof::Premise { label, statement, .. } = &e.kind
+        && let Some((things, _)) = unnamed(label, statement)?
+      {
+        glosses
+          .0
+          .extend(things.into_iter().map(|(w, g)| (w.name, g)));
+      }
+    }
   }
   Ok(Loaded {
     l,
@@ -1415,5 +2219,6 @@ pub fn load(src: &str) -> Result<Loaded, String> {
     words,
     entries,
     narrowings,
+    settled: RefCell::default(),
   })
 }

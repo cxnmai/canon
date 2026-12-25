@@ -181,3 +181,60 @@ fn instances_are_split_under_each_reading() {
     "{out}"
   );
 }
+
+#[test]
+fn an_inner_binder_is_independent_of_an_instance_with_the_same_name() {
+  let src = "'person ann: Ann\n'person bo: Bo\n'person -> bool needy: needs help\n'person -> bool consent: consents\n\
+    'person -> bool aid: receives aid\n'person -> bool exempt: is exempt\nprem A: needy ann and consent ann\nprem B: not consent bo\n\
+    rule Help: every x. needy x and (every x. consent x) => aid x\nunl Help: exempt x\nqstn Aid: aid ann\n";
+  let renamed = src.replace("every x. consent x", "every y. consent y");
+  let out = run(src, Flags::default());
+  assert!(verdict(&out, "Aid").contains("unsupported"), "{out}");
+  assert_eq!(out, run(&renamed, Flags::default()));
+}
+
+fn check_error(src: &str) -> String {
+  let mut f = load(src).unwrap();
+  check(&mut f, Flags::default(), &mut String::new())
+    .unwrap_err()
+    .to_string()
+}
+
+#[test]
+fn an_exception_needs_the_same_variable_type_under_each_reading() {
+  let src = "'person ann: Ann\n'group -> bool society: is a society\n'person -> bool sick: is sick\nbenefit: assistance is possible\n\
+    rule Grant [Direct]: every x. sick x => benefit\nrule Grant [Group]: every x. society x => benefit\nunl Grant: sick x\nqstn Can: benefit\n";
+  for names in ["", "'group g: the club\n"] {
+    let error = check_error(&format!("{names}{src}"));
+    assert!(error.contains("same type in every reading"), "{error}");
+  }
+}
+
+#[test]
+fn explicit_exceptions_cannot_expand_without_bound() {
+  let names: String = (0..11)
+    .map(|i| format!("'thing t{i}: thing {i}\n"))
+    .collect();
+  let src = format!(
+    "{names}'thing -> bool ready: is ready\nok: everything is fine\n\
+    rule Team: every a. every b. every c. ready a and ready b and ready c => ok\n\
+    unl Team: a = b or b = c\nqstn Test: ok\n"
+  );
+  let error = check_error(&src);
+  assert!(error.contains("more than 1024 instances"), "{error}");
+}
+
+#[test]
+fn an_experts_bias_only_defeats_the_reading_that_relies_on_that_expert() {
+  let facts = "'person ann: Ann\n'person ben: Ben\n'person -> bool expert: is an expert\n'person -> bool biased: is biased\n\
+    guilty: the defendant is guilty\ndef testimony := \\w : 'person. expert w => guilty\n\
+    prem Qualified: expert ann and expert ben\nprem Stake: biased ann and not biased ben\n";
+  let rules = "rule Witness [Ann]: testimony ann\nrule Witness [Ben]: testimony ben\n";
+  let exception = "unl testimony: biased w\n";
+  for body in [format!("{exception}{rules}"), format!("{rules}{exception}")] {
+    let src = format!("{facts}{body}qstn Verdict: guilty\n");
+    let out = run(&src, Flags::default());
+    assert!(verdict(&out, "Verdict [Ann]").contains("unsupported"), "{out}");
+    assert!(verdict(&out, "Verdict [Ben]").contains("accepted"), "{out}");
+  }
+}

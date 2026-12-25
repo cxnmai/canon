@@ -1,0 +1,32 @@
+-- Common kinds of argument, each with the questions it is open to.
+'person ann: Ann
+'person -> bool expert: is an expert on the matter
+'person -> bool biased: has a stake in the answer
+'person -> bool alone: is alone among the experts in saying so
+'case old: the first case
+'case new: the second case
+'case -> 'case -> bool alike: is like
+'case -> 'case -> bool differs: differs in what matters from
+'case -> bool settled: was decided for the tenant
+
+-- What an expert says is presumably so.
+def testimony := \w : 'person. \said : bool. \c : bool. expert w and said => c
+unl testimony: biased w
+unl testimony: alone w
+
+-- What holds of one case presumably holds of one like it.
+def analogy := \a : 'case. \b : 'case. \p : 'case -> bool. alike b a and p a => p b
+unl analogy: differs b a
+
+-- Two things that go together are presumably cause and effect.
+def causes := \together : bool. \chance_or_third : bool. \cause : bool. together => cause
+unl causes: chance_or_third
+
+says: Ann says that the damp comes from the pipe
+pipe: the damp comes from the pipe
+prem Ann: expert ann and says
+prem Old: settled old and alike new old
+rule Expert: testimony ann says pipe
+rule Precedent: analogy old new settled
+clm Pipe: pipe
+clm New: settled new

@@ -19,21 +19,27 @@ mod arith;
 mod auto;
 mod chance;
 mod classical;
+mod count;
 mod defs;
 mod deontic;
+mod distinct;
 pub mod english;
 mod finite;
 mod intuit;
 mod linear;
 mod num;
+mod over_numbers;
 mod rewrite;
+mod tableau;
 use canon_kernel::{KernelError, Term, Theory, Thm, Type, TypeKind, View};
 use canon_syntax::{Assoc, Notation, ParseError, parse_term, parse_term_with, print_term, print_term_plain};
 pub use chance::{Chances, RANDOM};
+pub use count::{MAX_COUNT, Side};
 pub use deontic::Deontic;
 pub use finite::EnumType;
 pub use num::Nums;
 pub use rewrite::{Rule, term_cmp};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +66,9 @@ impl From<ParseError> for LogicError {
 
 type R<T> = Result<T, LogicError>;
 
+/// Premises, and the proof found from them if there is one.
+type Answer = (Vec<Term>, Option<Thm>);
+
 /// The bool theory: a kernel theory plus core notation and the definitional theorems.
 pub struct Logic {
   pub thy: Theory,
@@ -78,6 +87,9 @@ pub struct Logic {
   deontic: Option<Box<Deontic>>,
   /// Cells and their weights, once a file uses chances.
   chances: Option<Box<Chances>>,
+  /// What `prove_again` found: by goal, the premises and the proof.
+  proved: RefCell<BTreeMap<Term, Vec<Answer>>>,
+  numeric: RefCell<arith::Numeric>,
 }
 
 /// (constant, definiens, notation to register after defining it)
@@ -146,6 +158,8 @@ impl Logic {
       nums: None,
       deontic: None,
       chances: None,
+      proved: RefCell::default(),
+      numeric: RefCell::default(),
     };
     for (name, rhs, op) in DEFS {
       let rhs = parse_term(rhs, &l.thy, &l.nota)?;
@@ -180,7 +194,7 @@ impl Logic {
   /// `t` for people: no type annotations (so it may not parse back), and
   /// situations hidden as the file wrote them (`ought X`).
   pub fn print_plain(&self, t: &Term) -> String {
-    print_term_plain(&self.unlift(t), &self.thy, &self.nota)
+    print_term_plain(&self.uncount(&self.unlift(t)), &self.thy, &self.nota)
   }
 
   /// The definitional theorem `⊢ c = rhs` of a bool-theory constant.

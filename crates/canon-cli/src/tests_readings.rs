@@ -64,7 +64,7 @@ fn a_reading_name_belongs_to_one_premise() {
     .unwrap();
   assert!(err.contains("reading `One` already belongs to premise `A`"), "{err}");
   let err = load("p: it rains\nprem A [One, Two]: p\n").err().unwrap();
-  assert!(err.contains("a premise belongs to one reading"), "{err}");
+  assert!(err.contains("a premise or rule belongs to one reading"), "{err}");
 }
 
 #[test]

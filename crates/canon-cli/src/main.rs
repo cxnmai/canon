@@ -3,17 +3,22 @@
 //! The commands are described in `help.rs` (`canon --help`); the language in
 //! the pages under `docs/` (`canon docs`).
 
+mod bounds;
 mod check;
 mod confidence;
 mod deductive;
+mod diff;
 mod docs;
 mod fallacy;
 mod help;
+mod json;
 mod lint;
 mod load;
+mod minus;
 mod pivots;
 mod read;
 mod say;
+mod shared;
 mod style;
 mod syntax;
 mod weighed;
@@ -33,6 +38,10 @@ mod tests_deontic;
 #[cfg(test)]
 mod tests_docs;
 #[cfg(test)]
+mod tests_features;
+#[cfg(test)]
+mod tests_fixes;
+#[cfg(test)]
 mod tests_instance;
 #[cfg(test)]
 mod tests_load;
@@ -48,8 +57,13 @@ use style::{Paint, Style};
 /// Missing-premise suggestions shown for a claim that does not follow.
 const MAX_BRIDGES: usize = 3;
 
-/// Largest model searched, in elements per sort.
+/// Largest model searched, in elements per sort, unless the file counts further.
 const MAX_DOMAIN: usize = 3;
+
+/// The largest model to search for a file: enough things for what it counts.
+fn max_domain(l: &canon_logic::Logic) -> usize {
+  MAX_DOMAIN.max(l.counted_things())
+}
 
 /// A command run on one file.
 #[derive(Clone, Copy)]
@@ -66,6 +80,14 @@ pub struct Run {
   pub stderr: String,
 }
 
+/// The folder `use` looks in: the one the file is in.
+fn folder(path: &str) -> &std::path::Path {
+  std::path::Path::new(path)
+    .parent()
+    .filter(|p| !p.as_os_str().is_empty())
+    .unwrap_or(std::path::Path::new("."))
+}
+
 /// Run `cmd` on the source `src` of the file `path`, coloured by `style`.
 pub fn run(cmd: Command, path: &str, src: &str, style: Style) -> Run {
   let mut stdout = String::new();
@@ -74,8 +96,16 @@ pub fn run(cmd: Command, path: &str, src: &str, style: Style) -> Run {
     stdout,
     stderr: format!("{}: {e}\n", style.paint(path, Paint::Dim)),
   };
-  let mut f = match load::load(src) {
+  let as_json = matches!(cmd, Command::Check(Flags { json: true, .. }));
+  let mut f = match load::load_in(src, folder(path), &[]) {
     Ok(f) => f,
+    Err(e) if as_json => {
+      return Run {
+        code: 2,
+        stdout: json::error(path, &e),
+        stderr: String::new(),
+      };
+    },
     Err(e) => return fail(stdout, e),
   };
   let plural = |n: usize| if n == 1 { "" } else { "s" };
@@ -110,6 +140,18 @@ pub fn run(cmd: Command, path: &str, src: &str, style: Style) -> Run {
         }
       },
       Err(e) => fail(stdout, e),
+    },
+    Command::Check(_) if as_json => {
+      let done = lint::lint(&mut f).and_then(|found| json::check(&mut f, path, &found));
+      let (code, stdout) = match done {
+        Ok((ok, text)) => (u8::from(!ok), text),
+        Err(e) => (2, json::error(path, &e)),
+      };
+      Run {
+        code,
+        stdout,
+        stderr: String::new(),
+      }
     },
     Command::Check(flags) => {
       let flags = Flags { style, ..flags };
@@ -162,6 +204,7 @@ fn main() -> ExitCode {
     "help" => help::show(rest.first().map(String::as_str)),
     "docs" => docs::main(rest),
     "read" | "lint" | "check" => file_command(cmd, rest),
+    "diff" => diff_command(rest),
     other => {
       eprint!("canon: there is no command `{other}`.\n\n{}", help::USAGE);
       ExitCode::from(2)
@@ -182,8 +225,12 @@ fn file_command(cmd: &str, args: &[String]) -> ExitCode {
       "--fix" => &mut flags.fix,
       "--questions" => &mut flags.questions,
       "--proof" => &mut flags.proof,
+      "--json" => &mut flags.json,
       "--all" => {
-        flags = Flags::all();
+        flags = Flags {
+          json: flags.json,
+          ..Flags::all()
+        };
         continue;
       },
       s if s.starts_with('-') => return help::misuse(cmd, &format!("there is no option `{s}`")),
@@ -218,4 +265,38 @@ fn file_command(cmd: &str, args: &[String]) -> ExitCode {
   print!("{}", r.stdout);
   eprint!("{}", r.stderr);
   ExitCode::from(r.code)
+}
+
+fn diff_command(args: &[String]) -> ExitCode {
+  if args.iter().any(|a| a == "-h" || a == "--help") {
+    return help::show(Some("diff"));
+  }
+  if let Some(a) = args.iter().find(|a| a.starts_with('-')) {
+    return help::misuse("diff", &format!("there is no option `{a}`"));
+  }
+  let [old, new] = args else {
+    return help::misuse("diff", "give two files, the old one first");
+  };
+  let style = Style::detect();
+  let read = |path: &str| std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
+  let mut out = String::new();
+  let done = read(old).and_then(|a| {
+    let b = read(new)?;
+    let version = |path, src| diff::Version {
+      path,
+      src,
+      dir: folder(path),
+    };
+    diff::diff(&version(old, &a), &version(new, &b), style, &mut out)
+  });
+  match done {
+    Ok(moved) => {
+      print!("{out}");
+      ExitCode::from(u8::from(moved))
+    },
+    Err(e) => {
+      eprintln!("{e}");
+      ExitCode::from(2)
+    },
+  }
 }

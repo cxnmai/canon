@@ -130,6 +130,48 @@ named, and only if they are above the goal. Naming a line that does not
 exist yet is an error. Use `from` to test whether a conclusion holds on a
 narrower base, for instance to compare two sets of premises.
 
+## Building on an earlier claim
+
+`from` can also name an earlier `clm`, which makes it a step on the way:
+
+```cn
+rain: it is raining
+wet: the street is wet
+slip: people slip
+prem Rain: rain
+prem Rule: rain => wet
+prem Slip: wet => slip
+clm Wet from Rain, Rule: wet
+clm Fall from Wet, Slip: slip
+```
+
+```output check --why
+Wet   proved  The street is wet.
+  Follows from Rain and Rule.
+
+Fall  proved  People slip.
+  Follows from Wet and Slip.
+
+example.cn: all expectations met.
+```
+
+A claim is used only where `from` names it; a goal without `from` uses the
+premises alone. When the claim it is built on is not proved, a goal is not
+met either, and says so:
+
+```cn fragment
+clm Early from Rain: wet
+clm Later from Early, Slip: slip
+```
+
+```text
+Early  does not follow         The street is wet.   ✗ expected to follow (clm)
+Later  proved, if Early holds  People slip.   ✗ Early is not proved
+```
+
+Splitting a long argument into steps like this also makes each step easier
+for Canon to prove.
+
 ## Source quotes
 
 Most arguments come from a text. Keep the author's words beside the formula:
@@ -155,9 +197,15 @@ line 5  prem Rule    Every person that has the right of abode and is not exclude
 line 7  prem Abode   Dana has the right of abode.
                      source: "Dana has the right of abode."
 line 8  prem Clean   Dana is not excluded.
+                     not in the source
 line 9  clm Citizen  Dana becomes a citizen.
                      source: "Dana becomes a citizen."
 ```
+
+Once a file quotes its source anywhere, a premise or rule without a quote is
+one you added: `read` marks it `not in the source`, and `--why` lists the
+added lines a result depends on. An argument often needs a step its author
+left unsaid, and this shows which. The verdict is the same either way.
 
 A quote is for the reader. Canon never parses it, and a quote is never a
 premise by itself: only the formula counts. `read` prints the quote under

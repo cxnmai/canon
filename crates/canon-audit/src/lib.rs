@@ -22,9 +22,9 @@
 //!
 //! Limits: parameters are individuals of
 //! a sort or `bool`, or predicates/relations (curried functions from sorts and
-//! `bool` to `bool`), or number words and functions into numbers. Functions
-//! *into* a sort are not supported: the search then says it cannot look at the
-//! problem (`Searched::cannot_search`) and rules nothing out. Grounding
+//! `bool` to `bool`, to numbers or to a sort), or number words. Functions *of*
+//! numbers or of functions are not supported: the search then says it cannot
+//! look at the problem (`Searched::cannot_search`) and rules nothing out. Grounding
 //! is limited to `MAX_GROUND_VARS` propositional variables per combination of sizes
 //! (reported as `capped_at`); solver effort is not limited. "No
 //! countermodel found" is bounded evidence, not a proof that a premise is
@@ -102,7 +102,7 @@ pub struct Searched {
   /// any value, or too many assignments were possible, not all were tried.
   pub numbers_sampled: bool,
   /// Why the problem is outside what the search handles (e.g. a function
-  /// into a sort). Nothing is ruled out then.
+  /// of functions). Nothing is ruled out then.
   pub cannot_search: Option<String>,
 }
 
@@ -170,6 +170,29 @@ pub fn countermodel(l: &mut Logic, premises: &[Term], conclusion: &Term, max_dom
   find(l, premises, Some(conclusion), max_domain)
 }
 
+/// The most ground variables (see `MAX_GROUND_VARS`) for a situation past the usual size.
+const MAX_WIDER_VARS: u64 = 3000;
+
+/// `countermodel`, and when a problem has few enough words, on past `most`
+/// things to `further`.
+pub fn countermodel_wider(l: &mut Logic, premises: &[Term], conclusion: &Term, most: usize, further: usize) -> R<Outcome> {
+  let first = countermodel(l, premises, conclusion, most)?;
+  let Outcome::NoModel(s) = &first else {
+    return Ok(first);
+  };
+  if s.up_to < most || s.capped_at.is_some() || s.cannot_search.is_some() || s.numbers_sampled || l.nums().is_some() {
+    return Ok(first);
+  }
+  let mut out = search_from(l, premises, Some(conclusion), most + 1, further, MAX_WIDER_VARS)?;
+  if let Outcome::NoModel(s) = &mut out {
+    // Running out of room past the usual size is no news.
+    s.up_to = s.up_to.max(most);
+    s.capped_at = None;
+    s.cannot_search = None;
+  }
+  Ok(out)
+}
+
 /// For each premise, whether the claim needs it (a certified countermodel without it).
 pub fn necessity(l: &mut Logic, premises: &[Term], conclusion: &Term, max_domain: usize) -> R<Vec<Necessity>> {
   (0..premises.len())
@@ -212,18 +235,31 @@ fn find_within(l: &mut Logic, holds: &[Term], fails: Option<&Term>, max_domain: 
 }
 
 fn search_within(l: &mut Logic, holds: &[Term], fails: Option<&Term>, max_domain: usize, budget: u64) -> R<Outcome> {
+  search_from(l, holds, fails, 1, max_domain, budget)
+}
+
+fn search_from(l: &mut Logic, holds: &[Term], fails: Option<&Term>, least: usize, max_domain: usize, budget: u64) -> R<Outcome> {
   let mut sorts = BTreeSet::new();
   for t in holds.iter().chain(fails) {
     t.tyvars(&mut sorts);
   }
   let sorts: Vec<String> = sorts.iter().map(|s| s.to_string()).collect();
-  let levels: Vec<usize> = if sorts.is_empty() { vec![0] } else { (1..=max_domain).collect() };
+  let levels: Vec<usize> = if sorts.is_empty() { vec![0] } else { (least..=max_domain).collect() };
   let mut searched = Searched {
     up_to: 0,
     capped_at: None,
     numbers_sampled: false,
     cannot_search: None,
   };
+  let mut ranging = false;
+  let mut largest_written = 0;
+  if l.nums().is_some() {
+    for t in holds.iter().chain(fails) {
+      ranging |= l.ranges_over_numbers(t)?;
+      largest_written = largest_written.max(largest(l, l.expand(t)?.concl()));
+    }
+  }
+  let top = if ranging { largest_written.saturating_add(2).min(MAX_TOP) } else { 0 };
   for d in levels {
     let mut capped = false;
     for sizes in size_vectors(sorts.len(), d) {
@@ -232,10 +268,10 @@ fn search_within(l: &mut Logic, holds: &[Term], fails: Option<&Term>, max_domain
         .zip(&sizes)
         .map(|(s, &n)| domain(l, s, n))
         .collect::<R<Vec<_>>>()?;
-      let m = Model { l, doms, budget };
+      let m = Model { l, doms, budget, top };
       match m.search(holds, fails)? {
         Search::Found(c) => return Ok(Outcome::Model(c)),
-        Search::Exhausted { sampled } => searched.numbers_sampled |= sampled,
+        Search::Exhausted { sampled } => searched.numbers_sampled |= sampled || ranging,
         Search::TooLarge => capped = true,
         Search::Unsupported(why) => {
           searched.up_to = 0;
@@ -251,6 +287,34 @@ fn search_within(l: &mut Logic, holds: &[Term], fails: Option<&Term>, max_domain
     searched.up_to = d;
   }
   Ok(Outcome::NoModel(searched))
+}
+
+/// The largest number a binder of numbers is ever tried at.
+const MAX_TOP: u128 = 60;
+
+/// The largest number written in `t`.
+fn largest(l: &Logic, t: &Term) -> u128 {
+  fn go(l: &Logic, t: &Term, out: &mut u128) {
+    if let Some(v) = l.numeral_value(t) {
+      *out = (*out).max(v);
+      return;
+    }
+    match t.view() {
+      View::Comb(f, x) => {
+        go(l, f, out);
+        go(l, x, out);
+      },
+      View::Abs(..) => {
+        if let Some(Ok((_, b))) = t.dest_abs("x·") {
+          go(l, &b, out);
+        }
+      },
+      _ => {},
+    }
+  }
+  let mut out = 0;
+  go(l, t, &mut out);
+  out
 }
 
 /// Every way to give `k` sorts sizes in `1 ..= d` with the largest exactly `d`
@@ -333,6 +397,8 @@ struct Model<'a> {
   doms: Vec<Dom>,
   /// Most propositional variables grounding may create (`MAX_GROUND_VARS`).
   budget: u64,
+  /// The largest number a binder of numbers is tried at.
+  top: u128,
 }
 
 // ---- SAT-backed search (untrusted): ground the formulas over the domain ----
@@ -465,6 +531,19 @@ impl Ground {
 
   fn or_all(&mut self, xs: impl IntoIterator<Item = G>) -> G {
     xs.into_iter().fold(G::F, |acc, x| self.or(acc, x))
+  }
+
+  /// Gates saying that at least `0`, `1`, …, `most` of `bits` are true.
+  fn at_least(&mut self, bits: &[G], most: usize) -> Vec<G> {
+    let mut out = vec![G::F; most + 1];
+    out[0] = G::T;
+    for &b in bits {
+      for j in (1..=most).rev() {
+        let more = self.and(out[j - 1], b);
+        out[j] = self.or(out[j], more);
+      }
+    }
+    out
   }
 
   /// `n` fresh variables, exactly one of which is true.
@@ -648,10 +727,6 @@ impl Model<'_> {
     self.doms.iter().find(|d| &d.ty == ty)
   }
 
-  fn is_dom(&self, ty: &Type) -> bool {
-    self.dom_of(ty).is_some()
-  }
-
   /// The `i`-th element of a domain of `n` elements.
   fn elem(n: usize, i: usize) -> Sym {
     Sym::E((0..n).map(|j| if j == i { G::T } else { G::F }).collect())
@@ -678,9 +753,6 @@ impl Model<'_> {
       return Ok(Sym::E(g.one_hot(d.elems.len())));
     }
     let (a, c) = ty.dest_fun().ok_or(Stop::Unsupported)?;
-    if self.is_dom(c) {
-      return Err(Stop::Unsupported); // functions into a sort: not yet certifiable
-    }
     let n = self.arg_syms(a).ok_or(Stop::Unsupported)?.len();
     let mut rows = Vec::with_capacity(n);
     for _ in 0..n {
@@ -780,12 +852,45 @@ impl Model<'_> {
                 _ => Ok(Sym::B(g.cmp_cases(&x, &y, |p, q| p <= q))),
               }
             },
+            // Endlessly many numbers: tried at a few here, and settled by
+            // proof when the model is certified.
+            (q @ ("forall" | "exists"), [p]) if matches!(p.view(), View::Abs(_, ty) if self.l.nums().is_some_and(|n| n.ty == *ty)) => {
+              let (v, body) = p
+                .dest_abs(&format!("#{}", env.len()))
+                .and_then(Result::ok)
+                .ok_or(Stop::Unsupported)?;
+              let mut bits = Vec::new();
+              for k in 0..=self.top {
+                env.push((v.clone(), Sym::N(k)));
+                let r = b(&body, g, env);
+                env.pop();
+                bits.push(r?);
+              }
+              Ok(Sym::B(if q == "forall" { g.and_all(bits) } else { g.or_all(bits) }))
+            },
             (q @ ("forall" | "exists"), [p]) => match self.ground(g, p, env)? {
               Sym::F(vs) => {
                 let bits = vs.into_iter().map(gate).collect::<Result<Vec<_>, _>>()?;
                 Ok(Sym::B(if q == "forall" { g.and_all(bits) } else { g.or_all(bits) }))
               },
               _ => Err(Stop::Unsupported),
+            },
+            (c, [p]) if Logic::counting(c).is_some() => {
+              let (op, k) = Logic::counting(c).expect("checked");
+              let k = usize::try_from(k).map_err(|_| Stop::Unsupported)?;
+              // `p` may be a word of its own or an abstraction.
+              let Sym::F(vs) = self.ground(g, p, env)? else {
+                return Err(Stop::Unsupported);
+              };
+              let bits = vs.into_iter().map(gate).collect::<Result<Vec<_>, _>>()?;
+              let at_least = g.at_least(&bits, k + 1);
+              Ok(Sym::B(match op {
+                "eq" => g.and(at_least[k], at_least[k + 1].not()),
+                "le" => at_least[k + 1].not(),
+                "lt" => at_least[k].not(),
+                "ge" => at_least[k],
+                _ => at_least[k + 1],
+              }))
             },
             _ => Err(Stop::Unsupported),
           };
@@ -844,6 +949,14 @@ impl Model<'_> {
     }
   }
 
+  /// Whether `ty` is a function whose final value is a thing.
+  fn gives_a_thing(&self, ty: &Type) -> bool {
+    match ty.dest_fun() {
+      Some((_, c)) => self.gives_a_thing(c) || self.dom_of(c).is_some(),
+      None => false,
+    }
+  }
+
   /// The table of a number function with its entries from `values`.
   fn number_table(&self, ty: &Type, values: &mut impl Iterator<Item = u128>) -> Sym {
     let (a, c) = ty.dest_fun().expect("number function");
@@ -871,7 +984,16 @@ impl Model<'_> {
     let fails = fails.map(|t| self.instantiate(t)).transpose()?;
     // The grounding does not know user definitions: give it expanded
     // copies. Certification uses the originals (`eval` unfolds definitions).
-    let expanded = |t: &Term| -> R<Term> { Ok(l.expand(t)?.concl().dest_eq().expect("equation").1.clone()) };
+    let expanded = |t: &Term| -> R<Term> {
+      Ok(
+        l.expand_but_counts(t)?
+          .concl()
+          .dest_eq()
+          .expect("equation")
+          .1
+          .clone(),
+      )
+    };
     let native_holds: Vec<Term> = holds.iter().map(expanded).collect::<R<_>>()?;
     let native_fails = fails.as_ref().map(expanded).transpose()?;
     let mut vs = BTreeSet::new();
@@ -900,7 +1022,14 @@ impl Model<'_> {
     for t in formulas() {
       literals(l, t, &mut near);
     }
-    let near: Vec<u128> = near.into_iter().collect();
+    // Several numbers may have to fit above one another: later choices.
+    let room = (free.len() + leaves).min(4) as u128;
+    let above: BTreeSet<u128> = near
+      .iter()
+      .flat_map(|v| (1..=room).map(|k| v.saturating_add(k)))
+      .filter(|v| !near.contains(v))
+      .collect();
+    let near: Vec<u128> = near.into_iter().chain(above).collect();
     // A parameter the grounding cannot represent: nothing can be searched.
     for p in params
       .iter()
@@ -908,7 +1037,7 @@ impl Model<'_> {
     {
       if let Err(Stop::Unsupported) = self.fresh(&mut Ground::new(self.budget), p.ty()) {
         return Ok(Search::Unsupported(format!(
-          "{} has a type the search cannot handle (a function into a sort)",
+          "{} has a type the search cannot handle (a function of numbers or of functions)",
           l.print_plain(p)
         )));
       }
@@ -1113,7 +1242,12 @@ impl Model<'_> {
         (p.clone(), self.decode(s, &truth))
       })
       .collect();
-    Ok(Search::Found(self.certify(holds, fails, params, &env)?))
+    match self.certify(holds, fails, params, &env) {
+      Ok(Some(c)) => Ok(Search::Found(c)),
+      Ok(None) => Ok(Search::Exhausted { sampled: true }),
+      Err(AuditError::Logic(LogicError::Unsupported(why))) => Ok(Search::Unsupported(why)),
+      Err(e) => Err(e),
+    }
   }
 
   /// Instantiate every type variable of `t` with the domain type.
@@ -1139,8 +1273,8 @@ impl Model<'_> {
       Val::N(v) => return Ok(l.numeral(*v)?),
       Val::F(_) => {},
     }
-    if self.number_table_size(ty).is_some() {
-      return self.number_function(v, ty);
+    if self.number_table_size(ty).is_some() || self.gives_a_thing(ty) {
+      return self.function(v, ty);
     }
     fn rows(v: &Val, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
       match v {
@@ -1198,12 +1332,13 @@ impl Model<'_> {
   }
 
   /// `\x0 … . num_cond (x0 = e0 and …) v0 (num_cond … (num_cond c vlast 0))`: a
-  /// number function by its table, one case per entry (the final `0` is never reached).
-  fn number_function(&self, v: &Val, ty: &Type) -> R<Term> {
+  /// number function by its table, one case per entry (the final `0` is never
+  /// reached); a function into a sort is written the same way with `enum_if`.
+  fn function(&self, v: &Val, ty: &Type) -> R<Term> {
     let l = self.l;
-    fn leaves(v: &Val, path: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, u128)>) {
+    fn leaves(v: &Val, path: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, Val)>) {
       match v {
-        Val::N(n) => out.push((path.clone(), *n)),
+        Val::N(_) | Val::E(_) => out.push((path.clone(), v.clone())),
         Val::F(vs) => {
           for (i, sub) in vs.iter().enumerate() {
             path.push(i);
@@ -1211,7 +1346,7 @@ impl Model<'_> {
             path.pop();
           }
         },
-        Val::B(_) | Val::E(_) => {},
+        Val::B(_) => {},
       }
     }
     let mut table = Vec::new();
@@ -1223,8 +1358,9 @@ impl Model<'_> {
       cur = c;
     }
     let not = l.konst("not")?;
-    let mut t = l.numeral(0)?;
-    for (path, n) in table.iter().rev() {
+    let to_sort = self.gives_a_thing(ty);
+    let mut t = if to_sort { self.term_of(&Val::E(0), cur)? } else { l.numeral(0)? };
+    for (path, value) in table.iter().rev() {
       let mut cond: Option<Term> = None;
       for (x, &i) in xs.iter().zip(path) {
         let lit = if x.ty().is_bool() {
@@ -1243,7 +1379,13 @@ impl Model<'_> {
           Some(c) => l.mk_binop("and", &c, &lit)?,
         });
       }
-      t = l.num_cond(&cond.expect("a function has at least one argument"), &l.numeral(*n)?, &t)?;
+      let cond = cond.expect("a function has at least one argument");
+      let value = self.term_of(value, cur)?;
+      t = if to_sort {
+        l.enum_if(&cond, &value, &t)?
+      } else {
+        l.num_cond(&cond, &value, &t)?
+      };
     }
     for x in xs.iter().rev() {
       t = Term::abs(x, &t)?;
@@ -1251,7 +1393,9 @@ impl Model<'_> {
     Ok(t)
   }
 
-  fn certify(&self, holds: &[Term], fails: Option<&Term>, params: &[Term], env: &[(Term, Val)]) -> R<Certificate> {
+  /// The certificate for `env`; `None` when some statement about every
+  /// number, tried at a few of them only, turns out the other way.
+  fn certify(&self, holds: &[Term], fails: Option<&Term>, params: &[Term], env: &[(Term, Val)]) -> R<Option<Certificate>> {
     let l = self.l;
     let theta: Vec<(Term, Term)> = params
       .iter()
@@ -1262,13 +1406,27 @@ impl Model<'_> {
       let th = l.thy.inst(&theta, &l.thy.refl(t)?)?;
       Ok(th.concl().dest_eq().expect("refl").0.clone())
     };
-    let premises = holds
+    let mut verdicts = Vec::new();
+    for (t, want) in holds
       .iter()
-      .map(|q| Ok(l.eqt_elim(&l.eval(&inst(q)?)?)?))
+      .map(|q| (q, "T"))
+      .chain(fails.map(|c| (c, "F")))
+    {
+      let th = l.eval(&inst(t)?)?;
+      let is = th.concl().dest_eq().expect("equation").1;
+      if self.top > 0 && !matches!(is.view(), View::Const(c, _) if &**c == want) {
+        return Ok(None);
+      }
+      verdicts.push(th);
+    }
+    let negated_conclusion = match fails {
+      Some(_) => Some(l.eqf_elim(&verdicts.pop().expect("the claim's"))?),
+      None => None,
+    };
+    let premises = verdicts
+      .iter()
+      .map(|th| Ok(l.eqt_elim(th)?))
       .collect::<R<Vec<Thm>>>()?;
-    let negated_conclusion = fails
-      .map(|c| Ok::<_, AuditError>(l.eqf_elim(&l.eval(&inst(c)?)?)?))
-      .transpose()?;
     for th in premises.iter().chain(negated_conclusion.iter()) {
       assert!(th.hyps().is_empty(), "certificates are hypothesis-free");
     }
@@ -1276,7 +1434,7 @@ impl Model<'_> {
       .iter()
       .map(|(p, v)| (l.print_plain(p), plain_value(l, v)))
       .collect();
-    Ok(Certificate {
+    Ok(Some(Certificate {
       sorts: self
         .doms
         .iter()
@@ -1287,7 +1445,7 @@ impl Model<'_> {
       elements: self.doms.iter().flat_map(|d| d.elems.clone()).collect(),
       premises,
       negated_conclusion,
-    })
+    }))
   }
 }
 
@@ -1626,12 +1784,12 @@ fn list(items: &[String]) -> String {
 /// is true of (`{dom2_0, dom2_1}`, `{(dom1_0, dom1_0)}`, `{}`); anything
 /// else in plain notation.
 fn plain_value(l: &Logic, v: &Term) -> String {
-  plain_number_function(l, v).unwrap_or_else(|| plain_predicate(l, v))
+  plain_function(l, v).unwrap_or_else(|| plain_predicate(l, v))
 }
 
-/// A number function (see `Model::number_function`) as `{dom2_0 ↦ 20, dom2_1 ↦ 30}`,
+/// A function into numbers or things (see `Model::function`) as `{dom2_0 ↦ 20, dom2_1 ↦ 30}`,
 /// or `{(dom2_0, dom2_1) ↦ 5}` for several arguments.
-fn plain_number_function(l: &Logic, v: &Term) -> Option<String> {
+fn plain_function(l: &Logic, v: &Term) -> Option<String> {
   let mut vars = Vec::new();
   let mut body = v.clone();
   while let View::Abs(..) = body.view() {
@@ -1653,11 +1811,11 @@ fn plain_number_function(l: &Logic, v: &Term) -> Option<String> {
     Some((n.to_string(), a.clone(), b.clone()))
   };
   let mut entries = Vec::new();
-  // `num_cond c v rest`: `c v rest` applied to `num_cond`.
+  // `num_cond c v rest`: `c v rest` applied to `num_cond` (or to a sort's `_if`).
   while let Some((cv, rest)) = body.dest_comb().map(|(f, r)| (f.clone(), r.clone())) {
     let (cc, value) = cv.dest_comb()?;
     let (head, cond) = cc.dest_comb()?;
-    if !matches!(head.view(), View::Const(n, _) if &**n == "num_cond") {
+    if !matches!(head.view(), View::Const(n, _) if &**n == "num_cond" || n.ends_with("_if")) {
       return None;
     }
     let mut keys = Vec::new();

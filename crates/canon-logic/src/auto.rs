@@ -16,17 +16,19 @@
 //! - A goal `every xs. A1 and .. and An => C` with a quantified `Ai` is proved by
 //!   introduction: assume the conjuncts, prove `C`, discharge, generalize (X21).
 //!
-//! Not covered (yet): quantifiers below other connectives (e.g. a universal
-//! inside a disjunctive premise), higher-order instantiation. Equality is
-//! handled by ground substitution lemmas, existential premises by `choose`.
+//! Equality is handled by ground substitution lemmas, existential premises
+//! by `choose`. Quantifiers that need a witness below other connectives are
+//! left to the deeper search in `tableau.rs`. Not covered: higher-order
+//! instantiation.
 
+use crate::num::rhs;
 use crate::{Logic, LogicError, R, shape};
-use canon_kernel::{Term, Thm, Type, View};
-use std::collections::BTreeSet;
+use canon_kernel::{Term, Thm, Type, TypeKind, View};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Propositional skeleton of a boolean term.
 #[derive(Clone, Debug)]
-enum Prop {
+pub(crate) enum Prop {
   Atom(usize),
   Const(bool),
   Not(Box<Prop>),
@@ -34,7 +36,7 @@ enum Prop {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Op {
+pub(crate) enum Op {
   And,
   Or,
   Imp,
@@ -64,77 +66,77 @@ impl Prop {
 /// unsatisfiable. Untrusted search only; theorems still come from the kernel.
 fn entails(premises: &[&Prop], goal: &Prop, n: usize) -> bool {
   use varisat::{ExtendFormula, Lit, Solver};
-  fn enc(p: &Prop, s: &mut Solver, vars: &[Lit]) -> Lit {
-    match p {
-      Prop::Atom(i) => vars[*i],
-      Prop::Const(b) => {
-        let x = s.new_lit();
-        s.add_clause(&[if *b { x } else { !x }]);
-        x
-      },
-      Prop::Not(a) => !enc(a, s, vars),
-      Prop::Bin(op, a, b) => {
-        let (a, b) = (enc(a, s, vars), enc(b, s, vars));
-        let x = s.new_lit();
-        // Tseitin: x <-> (a op b).
-        match op {
-          Op::And => {
-            s.add_clause(&[!x, a]);
-            s.add_clause(&[!x, b]);
-            s.add_clause(&[x, !a, !b]);
-          },
-          Op::Or => {
-            s.add_clause(&[!x, a, b]);
-            s.add_clause(&[x, !a]);
-            s.add_clause(&[x, !b]);
-          },
-          Op::Imp => {
-            s.add_clause(&[!x, !a, b]);
-            s.add_clause(&[x, a]);
-            s.add_clause(&[x, !b]);
-          },
-          Op::Iff => {
-            s.add_clause(&[!x, !a, b]);
-            s.add_clause(&[!x, a, !b]);
-            s.add_clause(&[x, a, b]);
-            s.add_clause(&[x, !a, !b]);
-          },
-        }
-        x
-      },
-    }
-  }
   let mut s = Solver::new();
   let vars: Vec<Lit> = (0..n).map(|_| s.new_lit()).collect();
   for p in premises {
-    let l = enc(p, &mut s, &vars);
+    let l = encode(p, &mut s, &vars);
     s.add_clause(&[l]);
   }
-  let g = enc(goal, &mut s, &vars);
+  let g = encode(goal, &mut s, &vars);
   s.add_clause(&[!g]);
   !s.solve().expect("in-memory SAT solving does not fail")
 }
 
+/// A literal equivalent to `p`, given one per atom (Tseitin's encoding).
+pub(crate) fn encode(p: &Prop, s: &mut varisat::Solver, vars: &[varisat::Lit]) -> varisat::Lit {
+  use varisat::ExtendFormula;
+  match p {
+    Prop::Atom(i) => vars[*i],
+    Prop::Const(b) => {
+      let x = s.new_lit();
+      s.add_clause(&[if *b { x } else { !x }]);
+      x
+    },
+    Prop::Not(a) => !encode(a, s, vars),
+    Prop::Bin(op, a, b) => {
+      let (a, b) = (encode(a, s, vars), encode(b, s, vars));
+      let x = s.new_lit();
+      // Tseitin: x <-> (a op b).
+      match op {
+        Op::And => {
+          s.add_clause(&[!x, a]);
+          s.add_clause(&[!x, b]);
+          s.add_clause(&[x, !a, !b]);
+        },
+        Op::Or => {
+          s.add_clause(&[!x, a, b]);
+          s.add_clause(&[x, !a]);
+          s.add_clause(&[x, !b]);
+        },
+        Op::Imp => {
+          s.add_clause(&[!x, !a, b]);
+          s.add_clause(&[x, a]);
+          s.add_clause(&[x, !b]);
+        },
+        Op::Iff => {
+          s.add_clause(&[!x, !a, b]);
+          s.add_clause(&[!x, a, !b]);
+          s.add_clause(&[x, a, b]);
+          s.add_clause(&[x, !a, !b]);
+        },
+      }
+      x
+    },
+  }
+}
+
 /// Atoms shared across the formulas of one problem.
 #[derive(Default)]
-struct Atoms(Vec<Term>);
+pub(crate) struct Atoms(pub(crate) Vec<Term>, BTreeMap<Term, usize>);
 
 impl Atoms {
   fn index(&mut self, t: &Term) -> usize {
-    match self.0.iter().position(|a| a == t) {
-      Some(i) => i,
-      None => {
-        self.0.push(t.clone());
-        self.0.len() - 1
-      },
+    if let Some(&i) = self.1.get(t) {
+      return i;
     }
+    self.0.push(t.clone());
+    self.1.insert(t.clone(), self.0.len() - 1);
+    self.0.len() - 1
   }
 }
 
 /// Largest number of atoms the native check and the kernel proof accept.
 pub const MAX_ATOMS: usize = 20;
-/// Most atoms for which a truth-table proof is built (it has 2^n kernel cases).
-const MAX_TABLE_ATOMS: usize = 10;
 /// Cap on premise instances generated per problem.
 pub const MAX_INSTANCES: usize = 400;
 /// Cap on quantifier lemmas generated per problem.
@@ -145,7 +147,7 @@ pub const MAX_LEMMAS: usize = 60;
 const LEMMA: usize = usize::MAX;
 
 impl Logic {
-  fn skeleton(&self, t: &Term, atoms: &mut Atoms) -> Prop {
+  pub(crate) fn skeleton(&self, t: &Term, atoms: &mut Atoms) -> Prop {
     let mut args = Vec::new();
     let mut head = t;
     while let Some((f, x)) = head.dest_comb() {
@@ -252,98 +254,48 @@ impl Logic {
   /// Once numbers are built, words given a value by a premise (`w = 5 + x`
   /// with `x` known) are replaced and closed arithmetic is computed first.
   ///
-  /// If that fails, a conditional premise whose conditions are provable and
-  /// whose conclusion is `some x. …` (a permission under a condition, once
-  /// `may` is unfolded) is used through that conclusion, which the search
-  /// can then open.
+  /// What the direct search leaves open goes to the deeper one of
+  /// `tableau.rs`, which opens quantifiers wherever they are.
   pub fn prove(&self, premises: &[Term], goal: &Term) -> R<Option<Thm>> {
-    if let Some(th) = self.prove_once(premises, goal)? {
-      return Ok(Some(th));
-    }
-    let opened = self.existential_consequents(premises, goal)?;
-    if opened.is_empty() {
-      return Ok(None);
-    }
-    let mut with = premises.to_vec();
-    with.extend(opened.iter().map(|th| th.concl().clone()));
-    let Some(mut th) = self.prove_once(&with, goal)? else {
-      return Ok(None);
-    };
-    for x in &opened {
-      if th.hyps().contains(x.concl()) {
-        th = self.prove_hyp(x, &th)?;
-      }
-    }
-    Ok(Some(th))
-  }
-
-  fn prove_once(&self, premises: &[Term], goal: &Term) -> R<Option<Thm>> {
     if self.nums.as_deref().is_some_and(|n| n.ready) {
-      return self.prove_arith(premises, goal);
-    }
-    self.prove_logic(premises, goal)
-  }
-
-  /// `Γ ⊢ some x. b` (ground terms also taken from `goal`) for each instance `a1 => … => (… and some x. b and …)`
-  /// of a premise's conjuncts (definitions unfolded, leading universals at the
-  /// problem's ground terms) whose conditions `ai` the premises prove.
-  fn existential_consequents(&self, premises: &[Term], goal: &Term) -> R<Vec<Thm>> {
-    const BUDGET: usize = 64;
-    let thy = &self.thy;
-    let expanded: Vec<Thm> = premises
-      .iter()
-      .map(|p| Ok(thy.eq_mp(&self.expand(p)?, &thy.assume(p)?)?))
-      .collect::<R<_>>()?;
-    let goal = self
-      .expand(goal)?
-      .concl()
-      .dest_eq()
-      .expect("equation")
-      .1
-      .clone();
-    let mut terms: Vec<&Term> = expanded.iter().map(Thm::concl).collect();
-    terms.push(&goal);
-    let ground = ground_terms(&terms);
-    let mut out: Vec<Thm> = Vec::new();
-    for pth in &expanded {
-      let mut parts = Vec::new();
-      conjunct_parts(pth.concl(), &mut Vec::new(), &mut parts);
-      for (path, part) in parts {
-        let Some(full) = self.spread(&part, &ground, BUDGET)? else {
-          continue;
-        };
-        'instance: for (terms, t) in full {
-          let (ants, c) = imp_chain(&t);
-          let mut cparts = Vec::new();
-          conjunct_parts(c, &mut Vec::new(), &mut cparts);
-          cparts.retain(|(_, p)| self.dest_exists(p).is_some() && !out.iter().any(|th| th.concl() == p));
-          if (ants.is_empty() && terms.is_empty()) || cparts.is_empty() {
-            continue;
-          }
-          let mut th = pth.clone();
-          for &left in &path {
-            th = if left { self.conjunct1(&th)? } else { self.conjunct2(&th)? };
-          }
-          for x in &terms {
-            th = self.spec(x, &th)?;
-          }
-          for a in ants {
-            let Some(ath) = self.prove_once(premises, a)? else {
-              continue 'instance;
-            };
-            th = self.mp(&th, &ath)?;
-          }
-          for (cpath, _) in cparts {
-            let mut part = th.clone();
-            for left in cpath {
-              part = if left { self.conjunct1(&part)? } else { self.conjunct2(&part)? };
-            }
-            out.push(part);
-          }
+      if let Some(th) = self.prove_arith(premises, goal)? {
+        return Ok(Some(th));
+      }
+      for t in premises.iter().chain([goal]) {
+        if self.ranges_over_numbers(t)? {
+          return self.unfolded(premises, goal, |ps, g| self.prove_over_numbers(ps, g, crate::over_numbers::MAX_STEPS));
         }
       }
+      return Ok(None);
     }
-    Ok(out)
+    self.search(premises, goal)
+  }
+
+  /// `prove`, for questions asked many times over: the answer is remembered.
+  /// Only the very same question counts. A proof found from other premises
+  /// would do too, but it may use more of them than this search would.
+  pub fn prove_again(&self, premises: &[Term], goal: &Term) -> R<Option<Thm>> {
+    if let Some(known) = self.proved.borrow().get(goal)
+      && let Some((_, th)) = known.iter().find(|(ps, _)| premises == ps)
+    {
+      return Ok(th.clone());
+    }
+    let th = self.prove(premises, goal)?;
+    self
+      .proved
+      .borrow_mut()
+      .entry(goal.clone())
+      .or_default()
+      .push((premises.to_vec(), th.clone()));
+    Ok(th)
+  }
+
+  /// The logical search: the direct one, then the deeper one.
+  pub(crate) fn search(&self, premises: &[Term], goal: &Term) -> R<Option<Thm>> {
+    if let Some(th) = self.prove_logic(premises, goal)? {
+      return Ok(Some(th));
+    }
+    self.unfolded(premises, goal, |ps, g| self.prove_by_witnesses(ps, g))
   }
 
   pub(crate) fn prove_logic(&self, premises: &[Term], goal: &Term) -> R<Option<Thm>> {
@@ -389,6 +341,7 @@ impl Logic {
       let Some((v, body)) = self.open_forall(&g, &refs)? else {
         break;
       };
+      avoid.push(v.clone());
       vars.push(v);
       g = body;
       avoid.push(g.clone());
@@ -455,23 +408,27 @@ impl Logic {
   }
 
   /// `(a, b)` for `a and b`.
-  fn dest_conj(&self, t: &Term) -> Option<(Term, Term)> {
+  pub(crate) fn dest_conj(&self, t: &Term) -> Option<(Term, Term)> {
     let (fa, b) = t.dest_comb()?;
     let (f, a) = fa.dest_comb()?;
     matches!(f.view(), View::Const(n, _) if &**n == "and").then(|| (a.clone(), b.clone()))
   }
 
   fn prove_direct(&self, premises: &[Term], goal: &Term) -> R<Option<Thm>> {
+    self.unfolded(premises, goal, |ps, g| match self.plan(ps, g)? {
+      Some(plan) => self.execute(&plan),
+      None => Ok(None),
+    })
+  }
+
+  /// `search` on the problem with user definitions unfolded, its theorem
+  /// carried back to the problem as written.
+  pub(crate) fn unfolded(&self, premises: &[Term], goal: &Term, search: impl FnOnce(&[Term], &Term) -> R<Option<Thm>>) -> R<Option<Thm>> {
     let thy = &self.thy;
-    // Unfold user definitions; prove the expanded problem; map back.
     let pe: Vec<Thm> = premises.iter().map(|p| self.expand(p)).collect::<R<_>>()?;
     let ge = self.expand(goal)?;
-    let rhs = |th: &Thm| th.concl().dest_eq().expect("equation").1.clone();
     let expanded: Vec<Term> = pe.iter().map(rhs).collect();
-    let Some(plan) = self.plan(&expanded, &rhs(&ge))? else {
-      return Ok(None);
-    };
-    let Some(mut th) = self.execute(&plan)? else {
+    let Some(mut th) = search(&expanded, &rhs(&ge))? else {
       return Ok(None);
     };
     for (p, e) in premises.iter().zip(&pe) {
@@ -513,6 +470,7 @@ impl Logic {
       let Some((v, body)) = self.open_forall(&g, &refs)? else {
         break;
       };
+      avoid.push(v.clone());
       stripped.push(v);
       g = body;
       avoid.push(g.clone());
@@ -527,6 +485,8 @@ impl Logic {
         let View::Abs(name, _) = lam.view() else { unreachable!() };
         let v = self.fresh(name, &ty, &refs)?;
         let body = self.instance(&lam, &v)?;
+        // The body need not mention it.
+        avoid.push(v.clone());
         chain.push((v, t.clone()));
         avoid.push(body.clone());
         t = body;
@@ -561,7 +521,7 @@ impl Logic {
     for _ in 0..3 {
       let mut all = terms.clone();
       all.extend(lemmas.iter().cloned());
-      let next = self.equality_lemmas(&all)?;
+      let next = self.equality_lemmas(&all, true, MAX_LEMMAS)?;
       let before = lemmas.len();
       for lemma in next {
         if !lemmas.contains(&lemma) && lemmas.len() < MAX_LEMMAS {
@@ -630,9 +590,10 @@ impl Logic {
   }
 
   /// Lemma terms (each a valid formula, proved by `prove_lemma`):
-  /// `s = t => t = s` for every equation, and `s = t => a => a[t/s]` for
-  /// every equation (either direction) and every atom `a` containing `s`.
-  fn equality_lemmas(&self, terms: &[Term]) -> R<Vec<Term>> {
+  /// `s = s`, `s = t => t = s` for every equation, and `s = t => (a iff a[t/s])`
+  /// for every equation (either direction) and every atom `a` containing `s`;
+  /// about `limit` of them. Equations between numbers only with `numbers`.
+  pub(crate) fn equality_lemmas(&self, terms: &[Term], numbers: bool, limit: usize) -> R<Vec<Term>> {
     let mut atoms = Atoms::default();
     for t in terms {
       self.skeleton(t, &mut atoms);
@@ -640,12 +601,19 @@ impl Logic {
     let eqs: Vec<(Term, Term)> = atoms
       .0
       .iter()
-      .filter_map(|a| a.dest_eq().filter(|(s, _)| !s.ty().is_bool()))
+      .filter_map(|a| {
+        a.dest_eq()
+          .filter(|(s, _)| !s.ty().is_bool() && (numbers || !is_num(s.ty())))
+      })
       .map(|(s, t)| (s.clone(), t.clone()))
       .collect();
     let mut out = Vec::new();
     for (s, t) in &eqs {
       let e = Term::mk_eq(s, t)?;
+      if s == t {
+        out.push(e);
+        continue;
+      }
       out.push(self.mk_binop("imp", &e, &Term::mk_eq(t, s)?)?);
       for (from, to) in [(s, t), (t, s)] {
         let e = Term::mk_eq(from, to)?;
@@ -654,8 +622,10 @@ impl Logic {
             continue;
           }
           let result = self.substitute(a, from, to)?;
-          out.push(self.mk_binop("imp", &e, &self.mk_binop("imp", a, &result)?)?);
-          if out.len() >= MAX_LEMMAS {
+          if *a != result {
+            out.push(self.mk_binop("imp", &e, &Term::mk_eq(a, &result)?)?);
+          }
+          if out.len() >= limit {
             return Ok(out);
           }
         }
@@ -714,7 +684,7 @@ impl Logic {
   }
 
   /// For `Q x. p x` (a `forall` or `exists`), the term `Q' x. not p x` with the other quantifier `quantifier`.
-  fn negate_body(&self, q: &Term, quantifier: &str) -> R<Term> {
+  pub(crate) fn negate_body(&self, q: &Term, quantifier: &str) -> R<Term> {
     let (_, lam) = q.dest_comb().expect("quantified formula");
     let View::Abs(name, ty) = lam.view() else { unreachable!() };
     let v = self.fresh(name, ty, &[q])?;
@@ -727,7 +697,7 @@ impl Logic {
   }
 
   /// Kernel proof of a lemma produced by `equality_lemmas` or `quantifier_lemmas`.
-  fn prove_lemma(&self, lemma: &Lemma) -> R<Thm> {
+  pub(crate) fn prove_lemma(&self, lemma: &Lemma) -> R<Thm> {
     let th = match &lemma.kind {
       LemmaKind::Equality => self.prove_equality_lemma(&lemma.term)?,
       kind => self.prove_quantifier_lemma(kind, &lemma.term)?,
@@ -806,21 +776,23 @@ impl Logic {
   /// Kernel proof of an equality lemma produced by `equality_lemmas`.
   fn prove_equality_lemma(&self, lemma: &Term) -> R<Thm> {
     let thy = &self.thy;
+    if let Some((s, _)) = lemma.dest_eq() {
+      return Ok(thy.refl(s)?);
+    }
     let (e, rest) = Self::dest_imp(lemma).ok_or(LogicError::Shape("lemma: shape"))?;
     let (s, t) = e.dest_eq().ok_or(LogicError::Shape("lemma: shape"))?;
     let he = thy.assume(e)?;
-    if let Some((a, result)) = Self::dest_imp(rest) {
-      // s = t => a => a[t/s]
+    if let Some((a, result)) = rest.dest_eq().filter(|(a, _)| a.ty().is_bool()) {
+      // s = t => (a iff a[t/s])
       let lam = self.abstract_over(a, s)?;
       let ap = self.ap_term(&lam, &he)?; // {s = t} ⊢ lam s = lam t
       let l = self.head_beta(&Term::comb(&lam, s)?)?; // ⊢ lam s = a
       let r = self.head_beta(&Term::comb(&lam, t)?)?; // ⊢ lam t = a[t/s]
       let eq = thy.trans(&thy.trans(&self.sym(&l)?, &ap)?, &r)?;
-      let res = thy.eq_mp(&eq, &thy.assume(a)?)?;
-      if res.concl() != result {
+      if rhs(&eq) != *result {
         return shape("lemma: substitution did not reproduce the planned atom");
       }
-      return self.disch(e, &self.disch(a, &res)?);
+      return self.disch(e, &eq);
     }
     // s = t => t = s
     self.disch(e, &self.sym(&he)?)
@@ -836,8 +808,7 @@ impl Logic {
     let goal_p = self.skeleton(goal, &mut atoms);
     let props: Vec<Prop> = terms.iter().map(|t| self.skeleton(t, &mut atoms)).collect();
     // Search and minimization are SAT checks (untrusted), so they have no
-    // atom cap; only the kernel proof of the minimized problem is built
-    // by truth tables (X16/X17: a silent cap here hid real arguments).
+    // atom cap (X16/X17: a silent cap here hid real arguments).
     let n = atoms.0.len();
     let valid = |keep: &[bool]| {
       let kept: Vec<&Prop> = props
@@ -945,8 +916,8 @@ impl Logic {
   /// first: a proof found there uses no postulate (X4). Otherwise by
   /// contradiction: classically `Γ ⊢ goal` exactly when `Γ, not goal` refutes
   /// intuitionistically for the goals this search can reach (Glivenko), which
-  /// costs one use of excluded middle. A truth table (2^n kernel cases) is
-  /// the last resort and only for few atoms; beyond that, no proof is found.
+  /// costs one use of excluded middle. Both searches are bounded; what they
+  /// miss is refuted by classical case splits (`contradiction`).
   fn prove_propositional(&self, ths: &[Thm], goal: &Term) -> R<Option<Thm>> {
     if let Some(th) = self.prove_intuitionistic(ths, goal)? {
       return Ok(Some(th));
@@ -960,21 +931,10 @@ impl Logic {
     if let Some(refutation) = self.prove_intuitionistic(&ctx, &self.konst("F")?)? {
       return Ok(Some(self.ccontr(goal, &refutation)?));
     }
-    // ⊢ i1 => (i2 => … => goal), then modus ponens with each item.
-    let mut imp = goal.clone();
-    for th in ths.iter().rev() {
-      imp = self.mk_binop("imp", th.concl(), &imp)?;
+    match self.contradiction(ctx)? {
+      Some(refutation) => Ok(Some(self.ccontr(goal, &refutation)?)),
+      None => Ok(None),
     }
-    let mut atoms = Atoms::default();
-    self.skeleton(&imp, &mut atoms);
-    if atoms.0.len() > MAX_TABLE_ATOMS {
-      return Ok(None);
-    }
-    let mut th = self.taut(&imp)?;
-    for item in ths {
-      th = self.mp(&th, item)?;
-    }
-    Ok(Some(th))
   }
 
   fn item_term(&self, premises: &[Term], it: &Item) -> R<Term> {
@@ -1095,7 +1055,7 @@ impl Logic {
     Ok(Some(full))
   }
 
-  fn forall_type(&self, t: &Term) -> Option<Type> {
+  pub(crate) fn forall_type(&self, t: &Term) -> Option<Type> {
     let (f, lam) = t.dest_comb()?;
     match (f.view(), lam.view()) {
       (View::Const(n, _), View::Abs(_, ty)) if &**n == "forall" => Some(ty.clone()),
@@ -1104,7 +1064,7 @@ impl Logic {
   }
 
   /// For `every x. body`, a fresh variable and `body[v/x]`.
-  fn open_forall(&self, t: &Term, avoid: &[&Term]) -> R<Option<(Term, Term)>> {
+  pub(crate) fn open_forall(&self, t: &Term, avoid: &[&Term]) -> R<Option<(Term, Term)>> {
     let Some(ty) = self.forall_type(t) else {
       return Ok(None);
     };
@@ -1123,7 +1083,7 @@ impl Logic {
     Ok(Some((x.clone(), self.instance(lam, x)?)))
   }
 
-  fn dest_exists(&self, t: &Term) -> Option<(Type, Term)> {
+  pub(crate) fn dest_exists(&self, t: &Term) -> Option<(Type, Term)> {
     let (f, lam) = t.dest_comb()?;
     match (f.view(), lam.view()) {
       (View::Const(n, _), View::Abs(_, ty)) if &**n == "exists" => Some((ty.clone(), lam.clone())),
@@ -1131,7 +1091,7 @@ impl Logic {
     }
   }
 
-  fn exists_instance(&self, t: &Term, w: &Term) -> R<Term> {
+  pub(crate) fn exists_instance(&self, t: &Term, w: &Term) -> R<Term> {
     let (_, lam) = self
       .dest_exists(t)
       .ok_or(LogicError::Shape("not an existential"))?;
@@ -1158,14 +1118,14 @@ struct Item {
 
 /// A valid formula the search may use, with what its kernel proof needs.
 #[derive(Clone, Debug)]
-struct Lemma {
-  kind: LemmaKind,
-  term: Term,
+pub(crate) struct Lemma {
+  pub(crate) kind: LemmaKind,
+  pub(crate) term: Term,
 }
 
 #[derive(Clone, Debug)]
-enum LemmaKind {
-  /// `s = t => t = s`, or `s = t => a => a[t/s]`.
+pub(crate) enum LemmaKind {
+  /// `s = s`, `s = t => t = s`, or `s = t => (a iff a[t/s])`.
   Equality,
   /// `P w => some x. P x`, for the witness `w`.
   ExistsIntro(Term),
@@ -1206,30 +1166,58 @@ struct Plan {
   chains: Vec<Vec<(Term, Term)>>,
 }
 
-/// Free variables and constants of first-order type (not bool, not functions).
-fn ground_terms(ts: &[&Term]) -> Vec<Term> {
-  fn walk(t: &Term, out: &mut BTreeSet<Term>, depth: usize) {
+/// What `t` applies to its arguments.
+fn head(t: &Term) -> &Term {
+  t.dest_comb().map_or(t, |(f, _)| head(f))
+}
+
+fn is_num(ty: &Type) -> bool {
+  matches!(ty.kind(), TypeKind::App(op, _) if &**op == "num")
+}
+
+/// The things `ts` name: free variables, constants and applied terms
+/// (`father ann`) of a sort (not bool, not functions), and the statements
+/// their words are about. Numbers are only
+/// named by words: what arithmetic makes of them is not listed.
+pub(crate) fn ground_terms(ts: &[&Term]) -> Vec<Term> {
+  /// Whether a variable opened below occurs in `t`.
+  fn opened(t: &Term) -> bool {
     match t.view() {
+      View::Free(n, _) => n.starts_with("#g"),
+      View::Const(..) => false,
+      View::Comb(f, x) => opened(f) || opened(x),
+      View::Abs(..) => t
+        .dest_abs("#c")
+        .and_then(Result::ok)
+        .is_some_and(|(_, body)| opened(&body)),
+    }
+  }
+  /// Whether `t` is free of the variables opened below.
+  fn walk(t: &Term, out: &mut BTreeSet<Term>, depth: usize) -> bool {
+    let of_sort = |t: &Term| !t.ty().is_bool() && t.ty().dest_fun().is_none();
+    match t.view() {
+      View::Free(n, _) if n.starts_with("#g") => false,
       View::Free(..) | View::Const(..) => {
-        if !t.ty().is_bool() && t.ty().dest_fun().is_none() {
+        if of_sort(t) {
           out.insert(t.clone());
         }
+        true
       },
       View::Comb(f, x) => {
-        walk(f, out, depth);
-        walk(x, out, depth);
-      },
-      View::Abs(..) => {
-        if let Some(Ok((_, body))) = t.dest_abs(&format!("#g{depth}")) {
-          let mut inner = BTreeSet::new();
-          walk(&body, &mut inner, depth + 1);
-          // Drop the opened bound variable itself.
-          out.extend(
-            inner
-              .into_iter()
-              .filter(|g| !matches!(g.view(), View::Free(n, _) if n.starts_with("#g"))),
-          );
+        let x_closed = walk(x, out, depth);
+        // What a word says about a statement (`believes (rain and wet)`).
+        if x.ty().is_bool() && !opened(x) && !matches!(x.view(), View::Const(..)) && matches!(head(f).view(), View::Free(..)) {
+          out.insert(x.clone());
         }
+        let closed = walk(f, out, depth) & x_closed;
+        if closed && of_sort(t) && !is_num(t.ty()) {
+          out.insert(t.clone());
+        }
+        closed
+      },
+      View::Abs(..) => match t.dest_abs(&format!("#g{depth}")) {
+        Some(Ok((_, body))) => walk(&body, out, depth + 1),
+        _ => false,
       },
     }
   }
