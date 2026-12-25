@@ -1,0 +1,10 @@
+-- Each confidential access need rules out one venue.
+hall: Hall is suitable
+park: Park is suitable
+loft: Loft is suitable
+prem Need [Alpha]: not hall and park and loft
+prem Need [Beta]: hall and not park and loft
+prem Need [Gamma]: hall and park and not loft
+qstn Hall: hall
+qstn Park: park
+qstn Loft: loft

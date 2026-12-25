@@ -12,6 +12,7 @@ name = "canon"
 path = "src/main.rs"
 
 [dependencies]
+num-bigint = "0.5"
 canon-argue = { path = "../canon-argue" }
 canon-audit = { path = "../canon-audit" }
 canon-kernel = { path = "../canon-kernel" }

@@ -12,6 +12,7 @@ mod help;
 mod lint;
 mod load;
 mod pivots;
+mod privacy;
 mod read;
 mod say;
 mod style;
@@ -57,6 +58,7 @@ pub enum Command {
   Read,
   Lint,
   Check(Flags),
+  Privacy,
 }
 
 /// What running a command printed, and its exit status.
@@ -80,6 +82,14 @@ pub fn run(cmd: Command, path: &str, src: &str, style: Style) -> Run {
   };
   let plural = |n: usize| if n == 1 { "" } else { "s" };
   match cmd {
+    Command::Privacy => match privacy::audit(&mut f) {
+      Ok(stdout) => Run {
+        code: 0,
+        stdout,
+        stderr: String::new(),
+      },
+      Err(e) => fail(stdout, e),
+    },
     Command::Read => {
       read::read(&f, style, &mut stdout);
       Run {
@@ -161,7 +171,7 @@ fn main() -> ExitCode {
     "-h" | "--help" => help::show(None),
     "help" => help::show(rest.first().map(String::as_str)),
     "docs" => docs::main(rest),
-    "read" | "lint" | "check" => file_command(cmd, rest),
+    "read" | "lint" | "privacy" | "check" => file_command(cmd, rest),
     other => {
       eprint!("canon: there is no command `{other}`.\n\n{}", help::USAGE);
       ExitCode::from(2)
@@ -169,7 +179,7 @@ fn main() -> ExitCode {
   }
 }
 
-/// `canon read|lint|check [flags] FILE`.
+/// `canon read|lint|privacy|check [flags] FILE`.
 fn file_command(cmd: &str, args: &[String]) -> ExitCode {
   if args.iter().any(|a| a == "-h" || a == "--help") {
     return help::show(Some(cmd));
@@ -177,6 +187,9 @@ fn file_command(cmd: &str, args: &[String]) -> ExitCode {
   let mut flags = Flags::default();
   let mut path = None;
   for a in args {
+    if cmd != "check" && a == "--all" {
+      return help::misuse(cmd, "only check accepts --all");
+    }
     let flag = match a.as_str() {
       "--why" => &mut flags.why,
       "--fix" => &mut flags.fix,
@@ -212,6 +225,7 @@ fn file_command(cmd: &str, args: &[String]) -> ExitCode {
   let command = match cmd {
     "read" => Command::Read,
     "lint" => Command::Lint,
+    "privacy" => Command::Privacy,
     _ => Command::Check(flags),
   };
   let r = run(command, path, &src, style);
