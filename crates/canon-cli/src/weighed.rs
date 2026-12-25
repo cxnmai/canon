@@ -2,6 +2,7 @@
 //! grounded semantics; every argument is a kernel theorem.
 
 use crate::check::{Flags, Row};
+use crate::deductive::{Lemma, bare, lemmas};
 use crate::lint::{contradict, contradiction};
 use crate::load::{Choice, Expect, Kindof, Loaded, applied, depends_on, headed, wanted};
 use crate::pivots;
@@ -112,16 +113,39 @@ fn one(f: &mut Loaded, i: usize, choice: &Choice, flags: Flags) -> Result<Row, S
       statement: it.statement.clone(),
     })
     .collect();
-  if let Some(core) = contradiction(&f.l, &strict).map_err(at)? {
-    row.always.push(format!(
-      "WARNING: {}, so anything follows from the premises; this verdict says nothing about the claim.",
-      contradict(&f.l, &strict, &core)
-    ));
+  let steps = lemmas(f, i, goal, choice).map_err(at)?;
+  for step in &steps {
+    if step.premises().is_none() {
+      row
+        .always
+        .push(format!("{} is not proved, so it is left out.", step.label));
+    }
   }
-  for name in crate::deductive::unsettled(f, i, choice).map_err(at)? {
-    row
-      .always
-      .push(format!("{name} is not proved, so it is left out."));
+  // Compatible intermediate claims can rest on incompatible premises.
+  let mut roots = Vec::new();
+  if !steps.is_empty() {
+    for p in &strict {
+      let support = steps
+        .iter()
+        .find(|s| s.label == p.label)
+        .and_then(Lemma::premises);
+      for root in support.unwrap_or(std::slice::from_ref(p)) {
+        if !roots.iter().any(|r: &Premise| r.label == root.label) {
+          roots.push(root.clone());
+        }
+      }
+    }
+  }
+  for premises in [&strict, &roots] {
+    if !premises.is_empty()
+      && let Some(core) = contradiction(&f.l, premises).map_err(at)?
+    {
+      row.always.push(format!(
+        "WARNING: {}, so anything follows from the premises; this verdict says nothing about the claim.",
+        contradict(&f.l, premises, &core)
+      ));
+      break;
+    }
   }
   if a.truncated {
     row
@@ -131,7 +155,6 @@ fn one(f: &mut Loaded, i: usize, choice: &Choice, flags: Flags) -> Result<Row, S
   if flags.why || flags.fix {
     let d = decisiveness(f, &theory, &claim, &a).map_err(at)?;
     if flags.why {
-      row.why = why(f, &theory, &a, &d, opposite.as_ref().filter(|_| refuted), flags.style, (i, choice));
       let decided = if refuted { opposite.as_ref().unwrap_or(&a) } else { &a };
       for label in theory.items.iter().map(|it| rule_of(&it.label)) {
         let used = decided.for_claim.iter().any(|&i| {
@@ -142,8 +165,16 @@ fn one(f: &mut Loaded, i: usize, choice: &Choice, flags: Flags) -> Result<Row, S
           row.uses.push(label.to_string());
         }
       }
-      let uses: Vec<&str> = row.uses.iter().map(String::as_str).collect();
-      row.unsourced = f.unsourced(&uses, i, choice);
+      let mut used: Vec<&str> = row.uses.iter().map(String::as_str).collect();
+      for step in &steps {
+        if used.contains(&step.label.as_str())
+          && let Some(roots) = step.premises()
+        {
+          used.extend(roots.iter().map(|p| bare(&p.label)));
+        }
+      }
+      row.unsourced = f.unsourced(&used, i, choice);
+      row.why = why(f, &theory, &a, &d, opposite.as_ref().filter(|_| refuted), flags.style, &row.unsourced);
       // Items no argument (for or against) and no answer used: they
       // play no part, or were translated so that they cannot connect.
       let both: Vec<&Assessment> = std::iter::once(&a)
@@ -366,15 +397,7 @@ fn decisiveness(f: &Loaded, theory: &Theory, claim: &Term, a: &Assessment) -> Re
 }
 
 /// `opposite`: the assessment of the claim's opposite, when it is accepted.
-fn why(
-  f: &Loaded,
-  th: &Theory,
-  a: &Assessment,
-  d: &Decisiveness,
-  opposite: Option<&Assessment>,
-  st: Style,
-  (upto, choice): (usize, &Choice),
-) -> Vec<String> {
+fn why(f: &Loaded, th: &Theory, a: &Assessment, d: &Decisiveness, opposite: Option<&Assessment>, st: Style, supplied: &[String]) -> Vec<String> {
   let support = support_args(a);
   let alive = support
     .iter()
@@ -437,16 +460,8 @@ fn why(
       st.paint("Undecided:", Paint::Unknown)
     ),
   }];
-  if a.status == Status::In {
-    let used: Vec<&str> = support
-      .iter()
-      .filter(|&&i| a.arguments[i].status == Status::In)
-      .flat_map(|&i| a.arguments[i].uses.iter().map(|u| rule_of(u)))
-      .collect();
-    let supplied = f.unsourced(&used, upto, choice);
-    if !supplied.is_empty() {
-      out.push(format!("Not in the source: {}.", and_list(&supplied)));
-    }
+  if !supplied.is_empty() {
+    out.push(format!("Not in the source: {}.", and_list(supplied)));
   }
   if !d.lines.is_empty() {
     out.push(format!("Lines of support: {}.", d.lines.join("; ")));

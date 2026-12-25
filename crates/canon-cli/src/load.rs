@@ -1173,7 +1173,7 @@ impl Scheme {
     let mut body = rhs.clone();
     while let View::Abs(hint, _) = body.view() {
       let hint = hint.to_string();
-      let (v, inner) = open(&body, &[]).map_err(Err)?;
+      let (v, inner) = open(&body, &[], &[]).map_err(Err)?;
       gaps.push((hint, v.ty().clone()));
       body = inner;
     }

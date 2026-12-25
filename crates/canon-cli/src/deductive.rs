@@ -66,14 +66,14 @@ pub fn settled(f: &Loaded, j: usize, choice: &Choice) -> Result<Option<Settled>,
 }
 
 /// A claim named after `from`.
-struct Lemma {
-  label: String,
+pub(crate) struct Lemma {
+  pub label: String,
   claim: Term,
   /// From the premises alone; `None`: not proved.
   proof: Option<Settled>,
 }
 
-fn lemmas(f: &Loaded, i: usize, goal: &Goal, choice: &Choice) -> Result<Vec<Lemma>, String> {
+pub(crate) fn lemmas(f: &Loaded, i: usize, goal: &Goal, choice: &Choice) -> Result<Vec<Lemma>, String> {
   let mut out = Vec::new();
   for name in goal.from.iter().flatten() {
     if let Some(j) = f.lemma(i, name)?
@@ -89,16 +89,10 @@ fn lemmas(f: &Loaded, i: usize, goal: &Goal, choice: &Choice) -> Result<Vec<Lemm
   Ok(out)
 }
 
-/// The claims named after `from` at entry `i` that are not proved.
-pub fn unsettled(f: &Loaded, i: usize, choice: &Choice) -> Result<Vec<String>, String> {
-  let Kindof::Goal(g) = &f.entries[i].kind else { unreachable!("a goal") };
-  Ok(
-    lemmas(f, i, g, choice)?
-      .into_iter()
-      .filter(|l| l.proof.is_none())
-      .map(|l| l.label)
-      .collect(),
-  )
+impl Lemma {
+  pub fn premises(&self) -> Option<&[Premise]> {
+    self.proof.as_ref().map(|s| s.premises.as_slice())
+  }
 }
 
 fn unproved(lemmas: &[Lemma], p: &Premise) -> bool {
@@ -469,7 +463,7 @@ fn one(
 }
 
 /// A report label without its reading marker.
-fn bare(label: &str) -> &str {
+pub(crate) fn bare(label: &str) -> &str {
   label.split(['[', ' ']).next().unwrap_or(label)
 }
 

@@ -500,3 +500,15 @@ fn applying_a_definition_preserves_shadowed_binders() {
   let (ok, out) = run(src, true);
   assert!(ok && out.contains("refuted"), "{out}");
 }
+
+#[test]
+fn weighed_goals_keep_the_sources_and_conflicts_of_deductive_steps() {
+  let src = "p: the law applies\nq: damages are due\nr: costs are due\n\
+   prem A: p and q \"The law applies and damages are due.\"\nprem B: not p and r\n\
+   clm Damages from A: q\nclm Costs from B: r\nrule Sum: q => r \"Damages entail costs.\"\n\
+   clm Award from Damages, Costs, Sum: q and r\n";
+  let (_, out) = run(src, true);
+  let award = out.split("Award ").last().unwrap();
+  assert!(award.contains("premises A and B contradict each other"), "{out}");
+  assert!(award.contains("Not in the source: B."), "{out}");
+}
