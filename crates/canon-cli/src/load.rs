@@ -91,7 +91,8 @@ pub enum Kindof {
   Defeasible(Item, Option<String>),
   /// `unl`, with the rule variables its statement uses (`unl Design: alive x`);
   /// without any it defeats every instance of the rule.
-  Unless(Exception, Vec<String>),
+  /// An exception inherited from a definition follows the reading that used it.
+  Unless(Exception, Vec<String>, Option<String>),
   Prefer {
     stronger: String,
     weaker: String,
@@ -451,7 +452,14 @@ impl Loaded {
             th.items.push(i.clone());
           }
         },
-        Kindof::Unless(x, vars) => {
+        Kindof::Unless(x, vars, reading) => {
+          if !keep(&Declared {
+            label: &x.rule,
+            reading: reading.as_deref(),
+            statement: &x.statement,
+          }) {
+            continue;
+          }
           if !vars.is_empty() {
             per.push((x.label.clone(), vars.clone()));
           }
@@ -1153,6 +1161,7 @@ struct Scheme {
 /// or `rule R: every x. expert x rain`.
 struct Use {
   rule: String,
+  reading: Option<String>,
   name: String,
   /// What fills the gaps; the rule's own variables go by the names it wrote.
   args: Vec<Term>,
@@ -1212,7 +1221,7 @@ impl Scheme {
   }
 
   /// The exception for the rule `u`, with the rule's variables it uses.
-  fn applied(&self, u: &Use) -> Option<(String, Term, Vec<String>)> {
+  fn applied<'a>(&self, u: &'a Use) -> Option<(&'a Use, Term, Vec<String>)> {
     if u.name != self.name || u.args.len() != self.gaps.len() {
       return None;
     }
@@ -1239,12 +1248,12 @@ impl Scheme {
       })
       .map(|(h, _)| h.clone())
       .collect();
-    Some((u.rule.clone(), t, vars))
+    Some((u, t, vars))
   }
 }
 
 impl Use {
-  fn of(raw: &Term, rule: String) -> Result<Option<Use>, String> {
+  fn of(raw: &Term, rule: String, reading: Option<String>) -> Result<Option<Use>, String> {
     let (vars, body) = peel(raw)?;
     let mut args = Vec::new();
     let mut head = &body;
@@ -1258,6 +1267,7 @@ impl Use {
     };
     Ok(Some(Use {
       rule,
+      reading,
       name: name.to_string(),
       args,
       vars,
@@ -1266,11 +1276,12 @@ impl Use {
 }
 
 /// The next exception to `rule`, after those in `entries` and `more`.
-fn exception(entries: &[Entry], more: &[Entry], rule: String, statement: Term, vars: Vec<String>, line: usize, source: Option<String>) -> Entry {
+fn exception(entries: &[Entry], more: &[Entry], usage: &Use, statement: Term, vars: Vec<String>, line: usize, source: Option<String>) -> Entry {
+  let rule = usage.rule.clone();
   let k = entries
     .iter()
     .chain(more)
-    .filter(|e| matches!(&e.kind, Kindof::Unless(x, _) if x.rule == rule))
+    .filter(|e| matches!(&e.kind, Kindof::Unless(x, ..) if x.rule == rule))
     .count()
     + 1;
   Entry {
@@ -1283,6 +1294,7 @@ fn exception(entries: &[Entry], more: &[Entry], rule: String, statement: Term, v
         statement,
       },
       vars,
+      usage.reading.clone(),
     ),
   }
 }
@@ -1502,7 +1514,7 @@ fn chances(l: &mut Logic, entries: &mut [Entry]) -> Result<Entry, String> {
     match &en.kind {
       Kindof::Premise { statement: t, .. }
       | Kindof::Defeasible(Item { statement: t, .. }, _)
-      | Kindof::Unless(Exception { statement: t, .. }, _)
+      | Kindof::Unless(Exception { statement: t, .. }, ..)
       | Kindof::Goal(Goal { claim: t, .. }) => stmts.push((en.line, t)),
       Kindof::Def { name, rhs } if l.uses_chances(rhs) => {
         return Err(format!(
@@ -1533,7 +1545,7 @@ fn chances(l: &mut Logic, entries: &mut [Entry]) -> Result<Entry, String> {
     let (t, claim) = match &mut en.kind {
       Kindof::Premise { statement: t, .. }
       | Kindof::Defeasible(Item { statement: t, .. }, _)
-      | Kindof::Unless(Exception { statement: t, .. }, _) => (t, false),
+      | Kindof::Unless(Exception { statement: t, .. }, ..) => (t, false),
       Kindof::Goal(Goal { claim: t, .. }) => (t, true),
       Kindof::Def { .. } | Kindof::Prefer { .. } => continue,
     };
@@ -1634,7 +1646,7 @@ fn lift(l: &mut Logic, words: &[Word], entries: &mut [Entry]) -> Result<Entry, S
     match &e.kind {
       Kindof::Premise { statement: t, .. }
       | Kindof::Defeasible(Item { statement: t, .. }, _)
-      | Kindof::Unless(Exception { statement: t, .. }, _)
+      | Kindof::Unless(Exception { statement: t, .. }, ..)
       | Kindof::Goal(Goal { claim: t, .. }) => under_duty(t, false, &mut duty_words),
       Kindof::Def { .. } | Kindof::Prefer { .. } => {},
     }
@@ -1656,7 +1668,7 @@ fn lift(l: &mut Logic, words: &[Word], entries: &mut [Entry]) -> Result<Entry, S
     let t = match &mut en.kind {
       Kindof::Premise { statement: t, .. }
       | Kindof::Defeasible(Item { statement: t, .. }, _)
-      | Kindof::Unless(Exception { statement: t, .. }, _)
+      | Kindof::Unless(Exception { statement: t, .. }, ..)
       | Kindof::Goal(Goal { claim: t, .. }) => t,
       Kindof::Def { .. } | Kindof::Prefer { .. } => continue,
     };
@@ -1966,7 +1978,7 @@ pub fn load_in(src: &str, dir: &Path, open: &[PathBuf]) -> Result<Loaded, String
         if kind == Kind::Rule {
           let (formula, _) = split_source(&body, n)?;
           let raw = l.parse_with(formula, &frees).map_err(formula_error)?;
-          if let Some(u) = Use::of(&raw, label.clone())? {
+          if let Some(u) = Use::of(&raw, label.clone(), reading.clone())? {
             let mut mine = vec![Entry {
               line: n,
               source,
@@ -2076,7 +2088,7 @@ pub fn load_in(src: &str, dir: &Path, open: &[PathBuf]) -> Result<Loaded, String
           .collect();
         let k = entries
           .iter()
-          .filter(|e| matches!(&e.kind, Kindof::Unless(x, _) if x.rule == rule))
+          .filter(|e| matches!(&e.kind, Kindof::Unless(x, ..) if x.rule == rule))
           .count()
           + 1;
         (
@@ -2087,6 +2099,7 @@ pub fn load_in(src: &str, dir: &Path, open: &[PathBuf]) -> Result<Loaded, String
               statement,
             },
             vars,
+            None,
           ),
           source,
         )

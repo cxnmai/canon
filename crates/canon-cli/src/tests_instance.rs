@@ -223,3 +223,18 @@ fn explicit_exceptions_cannot_expand_without_bound() {
   let error = check_error(&src);
   assert!(error.contains("more than 1024 instances"), "{error}");
 }
+
+#[test]
+fn an_experts_bias_only_defeats_the_reading_that_relies_on_that_expert() {
+  let facts = "'person ann: Ann\n'person ben: Ben\n'person -> bool expert: is an expert\n'person -> bool biased: is biased\n\
+    guilty: the defendant is guilty\ndef testimony := \\w : 'person. expert w => guilty\n\
+    prem Qualified: expert ann and expert ben\nprem Stake: biased ann and not biased ben\n";
+  let rules = "rule Witness [Ann]: testimony ann\nrule Witness [Ben]: testimony ben\n";
+  let exception = "unl testimony: biased w\n";
+  for body in [format!("{exception}{rules}"), format!("{rules}{exception}")] {
+    let src = format!("{facts}{body}qstn Verdict: guilty\n");
+    let out = run(&src, Flags::default());
+    assert!(verdict(&out, "Verdict [Ann]").contains("unsupported"), "{out}");
+    assert!(verdict(&out, "Verdict [Ben]").contains("accepted"), "{out}");
+  }
+}

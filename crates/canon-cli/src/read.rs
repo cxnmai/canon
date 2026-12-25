@@ -52,7 +52,7 @@ pub fn read(f: &Loaded, style: Style, out: &mut String) {
           ),
           say(&f.l, &f.glosses, &i.statement),
         ),
-        Kindof::Unless(x, _) => (head("unl", &x.rule, "", ""), say(&f.l, &f.glosses, &x.statement)),
+        Kindof::Unless(x, _, reading) => (head("unl", &x.rule, &under(reading), ""), say(&f.l, &f.glosses, &x.statement)),
         Kindof::Prefer { stronger, weaker } => (
           style.paint("pref", Paint::Keyword),
           format!("{stronger} wins over {weaker} when they conflict."),

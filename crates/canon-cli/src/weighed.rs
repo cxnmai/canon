@@ -676,7 +676,7 @@ fn questions(f: &mut Loaded, th: &Theory, claim: &Term, a: &Assessment) -> Resul
       let about_all = f
         .entries
         .iter()
-        .any(|en| matches!(&en.kind, Kindof::Unless(u, vars) if vars.is_empty() && u.label == rule_of(&x.label)));
+        .any(|en| matches!(&en.kind, Kindof::Unless(u, vars, _) if vars.is_empty() && u.label == rule_of(&x.label)));
       let rule = if about_all { rule_of(&x.rule) } else { &x.rule };
       out.push(format!("[ ] Q{q} (rule {rule}): {}", say(&f.l, &f.glosses, &x.statement)));
       out.push(format!("      yes, it holds  ->  obj Q{q}: {formula}"));

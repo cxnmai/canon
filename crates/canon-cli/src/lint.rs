@@ -452,7 +452,7 @@ fn quotes(f: &Loaded, out: &mut Vec<String>) -> Result<(), String> {
       Kindof::Premise { label, statement, .. } => (format!("prem {label}"), statement),
       Kindof::Defeasible(i, _) if i.kind == Kind::Rule => (format!("rule {}", i.label), &i.statement),
       Kindof::Defeasible(i, _) => (format!("obj {}", i.label), &i.statement),
-      Kindof::Unless(x, _) => (format!("unl {}", x.rule), &x.statement),
+      Kindof::Unless(x, ..) => (format!("unl {}", x.rule), &x.statement),
       Kindof::Goal(g) => (format!("{} {}", g.expect.keyword(), g.label), &g.claim),
       Kindof::Def { .. } | Kindof::Prefer { .. } => continue,
     };
@@ -651,7 +651,7 @@ fn after_last_goal(f: &Loaded, out: &mut Vec<String>) {
       Kindof::Premise { label, .. } => format!("prem {label}"),
       Kindof::Defeasible(i, _) if i.kind == Kind::Rule => format!("rule {}", i.label),
       Kindof::Defeasible(i, _) => format!("obj {}", i.label),
-      Kindof::Unless(x, _) => format!("unl {}", x.rule),
+      Kindof::Unless(x, ..) => format!("unl {}", x.rule),
       Kindof::Prefer { stronger, weaker } => format!("pref {stronger} over {weaker}"),
       Kindof::Def { .. } | Kindof::Goal(_) => continue,
     };
@@ -669,7 +669,7 @@ fn unused_words(f: &Loaded, out: &mut Vec<String>) {
       Kindof::Def { rhs, .. } => rhs.free_vars(&mut used),
       Kindof::Premise { statement, .. } => statement.free_vars(&mut used),
       Kindof::Defeasible(i, _) => i.statement.free_vars(&mut used),
-      Kindof::Unless(x, _) => x.statement.free_vars(&mut used),
+      Kindof::Unless(x, ..) => x.statement.free_vars(&mut used),
       Kindof::Goal(g) => g.claim.free_vars(&mut used),
       Kindof::Prefer { .. } => {},
     }
@@ -690,7 +690,7 @@ fn unused_words(f: &Loaded, out: &mut Vec<String>) {
 fn dead_exceptions(f: &mut Loaded, out: &mut Vec<String>) -> Result<(), String> {
   let err = |e: canon_logic::LogicError| format!("{e:?}");
   for e in &f.entries {
-    let Kindof::Unless(x, vars) = &e.kind else { continue };
+    let Kindof::Unless(x, vars, _) = &e.kind else { continue };
     let not = f.l.konst("not").map_err(err)?;
     let negated = Term::comb(&not, &x.statement).map_err(|e| format!("{e:?}"))?;
     if f.l.prove(&[], &negated).map_err(err)?.is_some() {
