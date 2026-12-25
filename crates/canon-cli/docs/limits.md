@@ -237,8 +237,8 @@ function.cn: all expectations met.
 ### Counting things in groups
 
 Canon proves what follows from a few things being counted: that two of them
-are the same, or that one is left over. An argument that splits a group and
-adds up the parts is mostly beyond the search:
+are the same, or that one is left over. For example, among three days,
+if two are workdays then exactly one is left over:
 
 ```cn
 'day -> bool work: is a workday
@@ -248,13 +248,13 @@ qstn Off: count x. (not work x) = 1
 ```
 
 ```output check --why
-Off  unknown  There is exactly 1 day that is not a workday.
-  No proof found, and no counterexample with up to 5 thing(s).
+Off  proved  There is exactly 1 day that is not a workday.
+  Follows from Week and Work.
 
 example.cn: all expectations met.
 ```
 
-State such totals as numbers instead (`week = work + off`, `canon docs
+Larger counts can exceed the search bounds. State such totals as numbers instead (`week = work + off`, `canon docs
 numbers`).
 
 ### Belief, knowledge and other words about statements
