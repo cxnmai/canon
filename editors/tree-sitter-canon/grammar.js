@@ -104,7 +104,7 @@ module.exports = grammar({
     binder: ($) =>
       prec.dynamic(
         1,
-        seq(field("quantifier", choice("every", "some", "count", "chance", "\\")), field("variable", $.identifier), optional(seq(":", field("type", $._type))), "."),
+        seq(field("quantifier", choice("every", "some", "count", "chance", "\\")), repeat1(field("variable", $.identifier)), optional(seq(":", field("type", $._type))), "."),
       ),
 
     parenthesized: ($) => seq("(", optional($.formula), ")"),
