@@ -150,8 +150,10 @@ impl Logic {
         // A sort nothing is known of still has something in it.
         if !ground.iter().any(|g| g.ty() == ty) {
           let v = self.fresh("thing", ty, &things.iter().collect::<Vec<_>>())?;
-          ground.push(v.clone());
-          things.push(v);
+          // Keep ground a prefix of things. Earlier witnesses are queued
+          // after that prefix for the next round, even on an empty sort.
+          things.insert(ground.len(), v.clone());
+          ground.push(v);
         }
         let slot = match used.iter().position(|(t, h, _)| *t == q && *h == holds) {
           Some(i) => i,

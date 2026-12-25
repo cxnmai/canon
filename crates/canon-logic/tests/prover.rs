@@ -146,3 +146,14 @@ fn witnesses_and_function_values_are_used() {
   // Not a consequence: the witness need not be ann.
   assert!(!proves(&l, &[&format!("some x : 'a. {man} x")], &format!("{man} (ann : 'a)")));
 }
+
+#[test]
+fn a_witness_survives_the_first_universal_of_its_sort() {
+  let l = Logic::new_classical().unwrap();
+  let (harm, wrong) = ("(harm : 'a -> bool)", "(wrong : 'a -> bool)");
+  let damage = format!("(consent : bool) or (some x : 'a. {harm} x)");
+  let principle = format!("every x : 'a. {harm} x => {wrong} x");
+  let result = format!("some x : 'a. {wrong} x");
+  assert!(proves(&l, &[&damage, &principle, "not (consent : bool)"], &result));
+  assert!(!proves(&l, &[&damage, &principle], &result));
+}
