@@ -49,6 +49,7 @@ dependencies = [
  "canon-kernel",
  "canon-logic",
  "canon-syntax",
+ "num-bigint",
 ]
 
 [[package]]

@@ -196,6 +196,32 @@ example.cn: all expectations met.
 If a suggested reading is really it, write it as a second reading of the
 premise (`prem All [Other]: ...`) and the goal is checked under both.
 
+## When choosing an action reveals the reading
+
+Run `canon privacy examples/privacy.cn`. Treat readings as private cases
+and the final unrestricted deductive questions as observable actions.
+The decision maker knows the case. The observer knows the policy and
+sees the chosen action. Case numbers after each arrow list where that
+action is used. For the lottery draw uniformly among the actions listing
+the actual case. A case counts if the observation is possible there.
+
+The command checks a model for every case and requires a proof or
+countermodel for each action. A countermodel rules out a guarantee,
+even if the action might work. Confidence annotations do not change
+deductive availability. Use distinct possible secrets and distinguishable
+actions. Canon cannot check whether two labels hide the same secret or
+whether an observer has other evidence.
+
+The repeated count assumes fresh independent draws from the same policy
+for the same case. It counts the fewest cases left by any possible finite
+history. Drawing once and repeating that choice preserves the first
+observation's guarantee if the available actions stay the same.
+
+The posterior test additionally assumes a uniform prior over cases.
+It finds the largest integer k such that every observation under the
+displayed lottery leaves each case at probability at most 1/k. It
+does not optimize the weights.
+
 ## See also
 
 - `canon docs rules`: weighed goals, which vary readings the same way

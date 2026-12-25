@@ -7,6 +7,7 @@ use std::process::ExitCode;
 /// Printed on misuse, to standard error.
 pub const USAGE: &str = "usage: canon read FILE
        canon lint FILE
+       canon privacy FILE
        canon check [--why] [--fix] [--questions] [--proof] [--all] FILE
        canon docs [TOPIC]
        canon help [COMMAND]
@@ -19,6 +20,7 @@ Usage: canon COMMAND [OPTIONS] [FILE]
 Commands:
   read FILE      what Canon understood: every statement in English
   lint FILE      problems visible without checking any goal
+  privacy FILE   how many private cases can remain possible after one action
   check FILE     one line per goal with its verdict
   docs [TOPIC]   the Canon language: a guide and reference
   help [COMMAND] this text, or a command's options
@@ -112,6 +114,7 @@ pub fn text(command: Option<&str>) -> Option<&'static str> {
     Some("read") => Some(READ),
     Some("lint") => Some(LINT),
     Some("check") => Some(CHECK),
+    Some("privacy") => Some(PRIVACY),
     Some("docs") => Some(DOCS),
     Some("help") => Some(OVERVIEW),
     Some(_) => None,
@@ -213,3 +216,23 @@ fn prose(line: &str, style: Style) -> String {
   out.push_str(rest);
   out
 }
+
+const PRIVACY: &str = "canon privacy: compare fixed and randomized choices
+
+Usage: canon privacy FILE
+
+Treat each combination of premise readings as a distinct private case.
+End with unrestricted deductive qstn goals, one per observable action.
+An action is available exactly when its goal follows in that case.
+Use a complete list of actions and mutually exclusive, possible cases.
+The observer knows the policy and sees one action, with no side information.
+
+Reports the largest guaranteed number of remaining cases. For the fixed
+policy take the listed action. For the lottery choose uniformly among all
+listed actions for the case. Counts measure possibility. The separate
+posterior test assumes equally likely cases.
+Try canon privacy examples/privacy.cn and canon check --why on the same file.
+
+Exit status: 0 for a policy, 2 for invalid input, unresolved searches or
+a case with no warranted action.
+";
