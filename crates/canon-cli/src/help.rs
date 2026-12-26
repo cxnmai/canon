@@ -69,6 +69,9 @@ a deduction: proved, refuted, does not follow, or unknown. Otherwise it is
 weighed: accepted, rejected, unsupported, or undecided. `canon docs verdicts`
 says what each verdict guarantees.
 
+Contradictory premises fail clm and rfte. Unknown consistency is flagged.
+With no goals, each reading of the premises must have a certified model.
+
 Options:
   --why        why each verdict: what a proof rests on, the counterexample,
                which objections decide
@@ -83,8 +86,8 @@ Options:
                With --all, includes the plain text report in `report`.
 
 Exit status: 0 when every goal meets its expectation (a `clm` holds, an
-`rfte` does not, a `qstn` always does), 1 when some goal does not, 2 when the
-file cannot be read or has an error.
+`rfte` does not, a `qstn` always does) or the premise-only check passes,
+1 for a failed check, 2 when the file cannot be read or has an error.
 ";
 
 const DIFF: &str = "canon diff: what changed between two versions of an argument

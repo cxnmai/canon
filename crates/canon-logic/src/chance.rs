@@ -1548,7 +1548,7 @@ impl Con {
 }
 
 /// A rational `n / d`, `d > 0`, in lowest terms.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Q {
   n: i128,
   d: i128,
@@ -1624,6 +1624,37 @@ fn subst(a: &mut [Q], c: &mut Q, j: usize, e: &[Q], k: Q) -> Option<()> {
   Some(())
 }
 
+/// Keep only the tightest inequality for each direction. Dividing by
+/// a positive number preserves the direction, including strict bounds.
+/// A smaller constant is stronger because rows mean a·x + c >= 0.
+fn compact(rows: Vec<Row>) -> Option<Vec<Row>> {
+  let mut by_direction = std::collections::HashMap::<Vec<Q>, usize>::new();
+  let mut kept: Vec<Row> = Vec::new();
+  for mut row in rows {
+    let Some(pivot) = row.a.iter().find(|q| q.n != 0) else {
+      if row.c.n < 0 || (row.c.n == 0 && row.strict) {
+        return None;
+      }
+      continue;
+    };
+    let scale = Q::new(pivot.n.checked_abs()?, pivot.d)?;
+    for a in &mut row.a {
+      *a = a.div(scale)?;
+    }
+    row.c = row.c.div(scale)?;
+    if let Some(&i) = by_direction.get(&row.a) {
+      let old = &kept[i];
+      if row.c.lt(old.c)? || (row.c == old.c && row.strict) {
+        kept[i] = row;
+      }
+    } else {
+      by_direction.insert(row.a.clone(), kept.len());
+      kept.push(row);
+    }
+  }
+  Some(kept)
+}
+
 /// Natural numbers satisfying `cons`, if the solver finds them.
 fn solve(n: usize, cons: &[Con]) -> Option<Vec<u128>> {
   let q = |v: &[i128]| v.iter().map(|&x| Q::int(x)).collect::<Vec<_>>();
@@ -1668,11 +1699,29 @@ fn solve(n: usize, cons: &[Con]) -> Option<Vec<u128>> {
     });
   }
   // Fourier–Motzkin over the remaining variables, keeping each level.
-  let free: Vec<usize> = (0..n)
+  let mut free: Vec<usize> = (0..n)
     .filter(|j| !subs.iter().any(|(s, ..)| s == j))
     .collect();
   let mut levels: Vec<(usize, Vec<Row>)> = Vec::new();
-  for &j in &free {
+  while !free.is_empty() {
+    // Preserve the ordinary search (and the witness it picks) until
+    // the next projection would exceed the row budget.
+    let projected = |rows: &[Row], j: usize| {
+      let pos = rows.iter().filter(|r| r.a[j].n > 0).count();
+      let neg = rows.iter().filter(|r| r.a[j].n < 0).count();
+      pos
+        .saturating_mul(neg)
+        .saturating_add(rows.len() - pos - neg)
+    };
+    let mut next = 0;
+    if projected(&rows, free[0]) > MAX_ROWS {
+      rows = compact(rows)?;
+      next = (0..free.len()).min_by_key(|&i| projected(&rows, free[i]))?;
+      if projected(&rows, free[next]) > MAX_ROWS {
+        return None;
+      }
+    }
+    let j = free.remove(next);
     let (with, mut rest): (Vec<Row>, Vec<Row>) = rows.into_iter().partition(|r| r.a[j].n != 0);
     let (pos, neg): (Vec<&Row>, Vec<&Row>) = with.iter().partition(|r| r.a[j].n > 0);
     for p in &pos {
@@ -1689,9 +1738,6 @@ fn solve(n: usize, cons: &[Con]) -> Option<Vec<u128>> {
           c: p.c.mul(u)?.add(m.c.mul(v)?)?,
           strict: p.strict || m.strict,
         });
-        if rest.len() > MAX_ROWS {
-          return None;
-        }
       }
     }
     levels.push((j, with));
@@ -1754,6 +1800,30 @@ fn solve(n: usize, cons: &[Con]) -> Option<Vec<u128>> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn compact_keeps_the_tightest_bound_in_each_direction() {
+    let row = |a, c, strict| Row {
+      a: vec![Q::int(a)],
+      c: Q::int(c),
+      strict,
+    };
+    let reduced = compact(vec![
+      row(1, 1, true),
+      row(2, -4, false),
+      row(3, -6, true),
+      row(1, -2, false),
+      row(-1, 4, false),
+      row(0, 0, false),
+    ])
+    .unwrap();
+    assert_eq!(reduced.len(), 2);
+    assert_eq!(reduced[0].c, Q::int(-2));
+    assert!(reduced[0].strict);
+    assert_eq!(reduced[1].a, [Q::int(-1)]);
+    assert!(compact(vec![row(0, 0, true)]).is_none());
+    assert!(compact(vec![row(0, -1, false)]).is_none());
+  }
 
   #[test]
   fn solver_respects_strictness_and_equalities() {

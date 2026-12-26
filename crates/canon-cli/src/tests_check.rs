@@ -183,3 +183,72 @@ fn lint_accepts_a_rule_used_backwards() {
   let found = lint::lint(&mut load(dead).unwrap()).unwrap();
   assert!(found.iter().any(|w| w.contains("can never apply")), "{found:?}");
 }
+
+fn json_check(src: &str, expected: u8) -> String {
+  use crate::{Command, style::Style};
+  let mut output = String::new();
+  for flags in [Flags::default(), Flags::all()] {
+    let plain = crate::run(Command::Check(flags), "case.cn", src, Style::PLAIN);
+    assert_eq!(plain.code, expected, "{}", plain.stdout);
+    let result = crate::run(Command::Check(Flags { json: true, ..flags }), "case.cn", src, Style::PLAIN);
+    assert_eq!(result.code, expected, "{}", result.stdout);
+    assert!(
+      result
+        .stdout
+        .contains(&format!("\"ok\": {}", expected == 0))
+    );
+    if flags.proof {
+      assert!(result.stdout.contains("\"report\":"));
+    } else {
+      output = result.stdout;
+    }
+  }
+  output
+}
+
+#[test]
+fn contradiction_fails_expectations_but_questions_remain_informational() {
+  let premises = "p: rain\nprem Yes: p\nprem No: not p\n";
+  for keyword in ["clm", "rfte", "qstn"] {
+    let question = keyword == "qstn";
+    let out = json_check(&format!("{premises}{keyword} C: p\n"), u8::from(!question));
+    assert!(out.contains("\"verdict\": \"proved\""));
+    assert!(out.contains("\"consistency\": \"inconsistent\""));
+    assert!(out.contains(&format!("\"met\": {question}")));
+  }
+  let out = json_check(&format!("{premises}clm C from Yes: p\n"), 0);
+  assert!(out.contains("\"consistency\": \"consistent\""));
+}
+
+#[test]
+fn no_goals_checks_each_reading_without_inventing_a_claim() {
+  let src = "p: rain\nprem A [Wet]: p\nprem A [Dry]: not p\nprem B: p\n";
+  let out = json_check(src, 1);
+  assert!(out.contains("\"goals\": []"));
+  assert!(out.contains("\"premise_checks\": ["));
+  assert!(out.contains("\"A[Wet]\", \"B\"], \"consistency\": \"consistent\""));
+  assert!(out.contains("\"A[Dry]\", \"B\"], \"consistency\": \"inconsistent\""));
+  let out = json_check("p: rain\nprem A: p\n", 0);
+  assert!(out.contains("\"assignment\": [\"p := T\"]"));
+}
+
+#[test]
+fn premise_checks_name_only_the_premises_the_file_states() {
+  let duty = "'person dana: Dana\n'person -> bool pays: pays\nprem Go: ought pays dana\n";
+  let chance = "p: rain\nprem Go: chance (p) = 60%\n";
+  for src in [duty, chance] {
+    let out = json_check(src, 0);
+    assert!(out.contains("{\"premises\": [\"Go\"], \"consistency\": \"consistent\""), "{out}");
+  }
+}
+
+#[test]
+fn failing_to_find_a_model_does_not_disprove_a_deduction() {
+  let src = "'person a: A\n'person b: B\n'person c: C\n'person d: D\nprem Apart: distinct a b c d\n";
+  let only = json_check(src, 1);
+  let goal = json_check(&format!("{src}clm Different: not (a = b)\n"), 0);
+  for out in [only, goal] {
+    assert!(out.contains("\"consistency\": \"unknown\""), "{out}");
+    assert!(!out.contains("inconsistent"), "{out}");
+  }
+}

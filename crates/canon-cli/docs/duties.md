@@ -55,7 +55,7 @@ rule.
 
 Every duty word can be negated, and each form has its own reading:
 
-```cn
+```cn inconsistent
 'person dana: Dana
 'person -> bool paid: pays the fine
 prem Req: ought paid dana
@@ -145,7 +145,7 @@ example.cn: all expectations met.
 And duties that cannot be met together contradict each other, as do a
 prohibition and a permission of the same thing:
 
-```cn
+```cn inconsistent
 'person dana: Dana
 'person -> bool pays: pays the fine
 prem Go: may pays dana
@@ -170,7 +170,7 @@ Canon does not know what your words mean, so it does not know that a
 payment cannot be both credited and refunded, or that one cannot both leave
 and stay. Say so, with `always`:
 
-```cn
+```cn inconsistent
 'person dana: Dana
 'person -> bool leaves: leaves the country
 'person -> bool stays: stays in the country
@@ -244,7 +244,7 @@ Take "if I do not help, I ought not to tell", next to a duty to tell if I
 help. Written with the `ought` over the whole conditional, the premises
 conflict:
 
-```cn
+```cn inconsistent
 help: I help
 tell: I tell
 prem Help: ought help

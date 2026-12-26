@@ -130,7 +130,7 @@ doubt add to 110%. Read it as "it follows, but I cannot promise it".
 If premises contradict each other, they cannot all be true. `lint` says
 whether the confidences allow that:
 
-```cn
+```cn inconsistent
 rain: it rains
 prem Rain (90%): rain
 prem Dry (80%): not rain
@@ -148,7 +148,7 @@ you claim more sureness than any consistent view can have. Lower a
 confidence, or fix a premise. When the doubts do add up, `lint` still
 reports the conflict, but notes that the confidences allow it:
 
-```cn
+```cn inconsistent
 rain: it rains
 prem Rain (60%): rain
 prem Dry (30%): not rain

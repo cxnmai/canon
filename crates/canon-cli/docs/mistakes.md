@@ -207,7 +207,8 @@ contradiction.cn: 1 warning.
 ```
 
 `check` marks the verdicts too: `proved, but the premises contradict each
-other`.
+other`. A `clm` or `rfte` then fails, whatever its verdict; a `qstn` only
+reports the conflict.
 
 ### Doubts that cannot all hold
 

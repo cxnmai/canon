@@ -3,7 +3,8 @@
 
 use crate::bounds::bounds;
 use crate::check::{Flags, Row};
-use crate::lint::{contradict, contradiction, trimmed};
+use crate::consistency::Status;
+use crate::lint::{contradiction, trimmed};
 use crate::load::{Choice, Expect, Goal, Kindof, Loaded, Word, depends_on, headed, is_builtin};
 use crate::pivots;
 use crate::say::{and_list, model, say};
@@ -329,30 +330,9 @@ fn one(
     },
     _ => None,
   };
-  // Independently proved steps can rely on mutually contradictory premises.
-  let mut conflict = None;
-  if !matches!(result, Deduced::Refuted(_)) {
-    if let Some(core) = contradiction(&f.l, selected)? {
-      conflict = Some(contradict(&f.l, selected, &core));
-    } else if let Some(step) = &whole
-      && let Some(core) = contradiction(&f.l, &step.premises)?
-    {
-      conflict = Some(contradict(&f.l, &step.premises, &core));
-    }
-  }
-  let contradictory = if let Some(problem) = conflict {
-    row.always.push(format!(
-      "WARNING: {problem}, so anything follows from the premises; this verdict says nothing about the claim."
-    ));
-    // The verdict must not read as an endorsement.
-    if matches!(result, Deduced::Proved(_) | Deduced::Opposite(..)) {
-      row.sure = ", but the premises contradict each other".into();
-      row.contradictory = true;
-    }
-    true
-  } else {
-    false
-  };
+  let witnessed = matches!(result, Deduced::Refuted(_) | Deduced::Opposite(_, Some(_)));
+  crate::consistency::goal(&mut f.l, &mut row, expect, selected, steps, witnessed)?;
+  let contradictory = row.consistency == Status::Inconsistent;
   // The premises the settled proof uses: the shrunk set when the bound
   // shrank it, so the listing and the bound describe the same proof.
   let (support, sure) = match &result {
@@ -453,7 +433,7 @@ fn one(
         .proof
         .extend(proof_report(&mut f.l, &step.premises, &step.proof)?);
     } else {
-      row.proof = proof(&mut f.l, selected, &result)?;
+      row.proof = proof(&mut f.l, selected, &result, &row.consistency)?;
     }
   }
   row
@@ -748,7 +728,7 @@ fn proof_report(l: &mut Logic, selected: &[Premise], th: &Thm) -> Result<Vec<Str
   )
 }
 
-fn proof(l: &mut Logic, selected: &[Premise], result: &Deduced) -> Result<Vec<String>, String> {
+fn proof(l: &mut Logic, selected: &[Premise], result: &Deduced, status: &Status) -> Result<Vec<String>, String> {
   Ok(match result {
     Deduced::Proved(th) | Deduced::Opposite(th, _) => proof_report(l, selected, th)?,
     Deduced::Refuted(c) => {
@@ -762,15 +742,8 @@ fn proof(l: &mut Logic, selected: &[Premise], result: &Deduced) -> Result<Vec<St
       out.extend(c.assignment.iter().map(|(p, v)| format!("  {p} := {v}")));
       out
     },
-    Deduced::Unknown(_) => {
-      let stated: Vec<Term> = selected.iter().map(|p| p.statement.clone()).collect();
-      vec![match consistency(l, &stated, max_domain(l)).map_err(e)? {
-        Outcome::Model(_) => "The premises have a certified model.".to_string(),
-        Outcome::NoModel(s) if s.cannot_search.is_some() => {
-          format!("Cannot look for a model of the premises: {}.", s.cannot_search.unwrap_or_default())
-        },
-        Outcome::NoModel(s) => format!("Found {}, either; the premises may be inconsistent.", s.describe("model of the premises")),
-      }]
-    },
+    // The other two cases already carry a visible conflict or search limit.
+    Deduced::Unknown(_) if *status == Status::Consistent => vec!["The premises have a certified model.".into()],
+    Deduced::Unknown(_) => vec![],
   })
 }

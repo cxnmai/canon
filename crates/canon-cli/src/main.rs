@@ -6,6 +6,7 @@
 mod bounds;
 mod check;
 mod confidence;
+mod consistency;
 mod deductive;
 mod diff;
 mod docs;

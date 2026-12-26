@@ -80,6 +80,7 @@ qstn Children: every p. some q. parent p q
 
 ```output check --why
 Children  unknown  For every p, there is some q such that p is a parent of q.
+  Premise consistency unknown: no model with up to 3 thing(s).
   No proof found, and no counterexample with up to 5 thing(s).
 
 example.cn: all expectations met.
@@ -101,7 +102,7 @@ If no situation makes every premise true, every claim follows, and so does
 its opposite. A proof from such premises says nothing about the claim.
 Canon says so in the verdict:
 
-```cn
+```cn inconsistent
 rain: it is raining
 wet: the street is wet
 cold: it is cold
@@ -113,19 +114,37 @@ clm Wet: wet
 ```
 
 ```output check --why
-Wet  proved, but the premises contradict each other  The street is wet.
+Wet  proved, but the premises contradict each other  The street is wet.   ✗ inconsistent premises
   WARNING: premises Rain and Dry contradict each other, so anything follows from the premises; this verdict says nothing about the claim.
   Follows from Rain and Dry.
   Not used: Rule and Cold.
 
 1 warning: run `canon lint example.cn`.
-example.cn: all expectations met.
+example.cn: some expectations failed.
 ```
 
-This is **proved, but the premises contradict each other**, and a refuted
-claim gets the same note. The expectation is still met, because the claim
-does follow, but fix the premises before relying on it. `canon lint` names
-the premises that clash.
+The deduction still holds in classical logic. A contradiction makes
+`clm` and `rfte` fail, even if the matching conclusion can be derived.
+A `qstn` reports the conflict without imposing an expectation.
+
+## Checking consistency
+
+Canon checks the premises for each goal and reading, including the
+assumptions behind earlier claims named in `from`. Defeasible rules are
+not treated as facts. A conflict outside the selected premises can still
+trigger a lint warning without invalidating the goal.
+
+- `consistent` means the kernel certified a model. A counterexample to
+  the claim also witnesses consistency of its premises.
+- `inconsistent` means Canon proved a contradiction.
+- `unknown` means neither search succeeded. Canon flags this uncertainty
+  and still evaluates the goal's expectation on its own merits.
+
+Before writing a goal, run `canon check FILE` on the premises alone.
+Each reading must have a certified model for the check to pass. Use
+`--proof` to see the assignments. The JSON object has an empty `goals`
+array and a `premise_checks` array with the premise labels, consistency,
+details and assignments for each reading.
 
 ## How sure
 
@@ -224,13 +243,14 @@ g1.cn: some expectations failed.
 ```
 
 The exit status is 0 when every goal meets its expectation, 1 when some
-goal does not, and 2 when the file cannot be read or has an error. Warnings
-do not change it.
+goal does not, and 2 when the file cannot be read or has an error. A file
+without goals returns 1 for inconsistent or unverified premises. Lint
+warnings alone do not change the status.
 
 ## Verdicts for programs
 
 `canon check --json FILE` prints the same results as one JSON object: each
-goal with its verdict, whether it met its expectation, the premises it
+goal with its verdict, `consistency`, whether it met its expectation, the premises it
 rests on and the counterexample. The exit status is the same, and a file
 that does not load gives an object with an `error`. The format is marked
 `unstable`: it may change while Canon is young.

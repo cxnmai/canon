@@ -2,8 +2,7 @@
 //! grounded semantics; every argument is a kernel theorem.
 
 use crate::check::{Flags, Row};
-use crate::deductive::{Lemma, bare, lemmas};
-use crate::lint::{contradict, contradiction};
+use crate::deductive::{bare, lemmas};
 use crate::load::{Choice, Expect, Kindof, Loaded, applied, depends_on, headed, wanted};
 use crate::pivots;
 use crate::say::{and_list, say};
@@ -121,32 +120,7 @@ fn one(f: &mut Loaded, i: usize, choice: &Choice, flags: Flags) -> Result<Row, S
         .push(format!("{} is not proved, so it is left out.", step.label));
     }
   }
-  // Compatible intermediate claims can rest on incompatible premises.
-  let mut roots = Vec::new();
-  if !steps.is_empty() {
-    for p in &strict {
-      let support = steps
-        .iter()
-        .find(|s| s.label == p.label)
-        .and_then(Lemma::premises);
-      for root in support.unwrap_or(std::slice::from_ref(p)) {
-        if !roots.iter().any(|r: &Premise| r.label == root.label) {
-          roots.push(root.clone());
-        }
-      }
-    }
-  }
-  for premises in [&strict, &roots] {
-    if !premises.is_empty()
-      && let Some(core) = contradiction(&f.l, premises).map_err(at)?
-    {
-      row.always.push(format!(
-        "WARNING: {}, so anything follows from the premises; this verdict says nothing about the claim.",
-        contradict(&f.l, premises, &core)
-      ));
-      break;
-    }
-  }
+  crate::consistency::goal(&mut f.l, &mut row, expect, &strict, &steps, false).map_err(at)?;
   if a.truncated {
     row
       .always

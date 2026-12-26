@@ -80,6 +80,11 @@ fn check_page(t: &crate::docs::Topic) {
               t.slug
             );
           },
+          "inconsistent" => {
+            let (code, out) = printed("check", "example.cn", &body);
+            assert_eq!(code, 1, "docs/{}.md: expected contradiction in {body}\n{out}", t.slug);
+            assert!(out.contains("inconsistent"), "{out}");
+          },
           "error" => {
             let (code, out) = printed("read", "example.cn", &body);
             assert_eq!(code, 2, "docs/{}.md: this `cn error` snippet loads:\n{body}\n{out}", t.slug);

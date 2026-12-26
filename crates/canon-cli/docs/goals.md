@@ -37,8 +37,9 @@ example.cn: all expectations met.
 ## What you expect
 
 A `clm` is met when the claim is proved. An `rfte` is met when it is not:
-the claim does not follow, or it is refuted. A `qstn` is always met; it
-reports the verdict and expects nothing. `canon docs verdicts` has the full
+the claim does not follow, or it is refuted. Neither is met when the
+premises contradict each other, since then anything follows. A `qstn` is
+always met; it reports the verdict and expects nothing. `canon docs verdicts` has the full
 table and the exit status.
 
 Use `rfte` for a conclusion that sounds plausible but should not follow, as

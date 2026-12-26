@@ -9,6 +9,7 @@
 //! - the first line is `# Title`;
 //! - a fence ```` ```cn ```` holds a whole file that loads and meets every
 //!   expectation; ```` ```cn fragment ```` is syntax shown only, never run;
+//!   ```` ```cn inconsistent ```` must fail the consistency check;
 //!   ```` ```cn error ```` must fail to load;
 //! - a fence ```` ```output ARGS ```` is exactly what `canon ARGS example.cn`
 //!   prints for the last `cn` fence above it (ARGS defaults to `check`; a
