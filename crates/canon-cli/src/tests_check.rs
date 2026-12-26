@@ -252,3 +252,17 @@ fn failing_to_find_a_model_does_not_disprove_a_deduction() {
     assert!(!out.contains("inconsistent"), "{out}");
   }
 }
+
+#[test]
+fn fixed_equations_precede_sampling_in_any_order() {
+  for total in [10, 100, (1u128 << 110) + 19] {
+    let words = "num x: total\nnum y: loss\nnum z: rest\nnum w: original\n";
+    let fixed = format!("prem Size: w = {total} and x = w\nprem Loss: y = 2\n");
+    let sum = "prem Sum: z + y = x\n";
+    for src in [format!("{words}{fixed}{sum}"), format!("{words}{sum}{fixed}")] {
+      let out = json_check(&src, 0);
+      assert!(out.contains("\"consistency\": \"consistent\""), "{out}");
+      assert!(out.contains(&format!("z := {}", total - 2)), "{out}");
+    }
+  }
+}

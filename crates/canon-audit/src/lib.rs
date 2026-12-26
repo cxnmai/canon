@@ -1171,8 +1171,8 @@ impl Model<'_> {
         };
         let reaches = |x: u128| at(f, x).is_none_or(|v| v >= target);
         let mut hi = 1u128;
-        while !reaches(hi) && hi < 1 << 100 {
-          hi *= 2;
+        while hi < u128::MAX && !reaches(hi) {
+          hi = hi.saturating_mul(2);
         }
         let mut lo = 0u128;
         while lo < hi {
@@ -1512,24 +1512,32 @@ fn number_plan(holds: &[Term], numbers: &[Term]) -> (Vec<(Term, Term)>, Vec<Term
       free.push(w.clone());
     }
   }
-  loop {
-    let next = eqs.iter().find(|(w, e)| {
-      let mut vs = BTreeSet::new();
-      e.free_vars(&mut vs);
-      !known(w, &plan, &free)
-        && vs.iter().all(|(n, _)| {
+  // Exhaust the closure of fixed equations before allowing dependencies on
+  // sampled words. Otherwise x = z + y can hide x = 10, y = 2 from the
+  // boundary search, leaving z = 8 unreachable even with more samples.
+  for allow_free in [false, true] {
+    loop {
+      let available = if allow_free { free.as_slice() } else { &[] };
+      let next = eqs.iter().find(|(w, e)| {
+        if known(w, &plan, &free) {
+          return false;
+        }
+        let mut vs = BTreeSet::new();
+        e.free_vars(&mut vs);
+        vs.iter().all(|(n, _)| {
           numbers
             .iter()
-            .any(|x| named(x, n) && known(x, &plan, &free))
+            .any(|x| named(x, n) && known(x, &plan, available))
         })
-    });
-    match next {
-      Some(p) => plan.push(p.clone()),
-      None => match numbers.iter().find(|w| !known(w, &plan, &free)) {
+      });
+      if let Some(p) = next {
+        plan.push(p.clone());
+      } else if allow_free && let Some(w) = numbers.iter().find(|w| !known(w, &plan, &free)) {
         // A cycle: let one of its words be free.
-        Some(w) => free.push(w.clone()),
-        None => break,
-      },
+        free.push(w.clone());
+      } else {
+        break;
+      }
     }
   }
   (plan, free)
