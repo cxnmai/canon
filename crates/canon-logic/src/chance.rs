@@ -8,8 +8,8 @@
 //! The events of a file are built with `and`, `or`, `not`, `=>` from its
 //! *atoms*: the other statements that occur inside a `chance`. Statements
 //! that share an atom are linked; each group of linked atoms gets its own
-//! cells: with n atoms 2^n *cells*, one per way the atoms can be true or
-//! false, and each cell gets a hidden number word, its weight. The chance of
+//! cells, one per distinguishable vector of event truth values. Each cell
+//! gets a hidden number word, its weight. The chance of
 //! an event is its cells' share of the group's total weight, so a comparison
 //! becomes a linear one between weights, which the linear prover decides:
 //! - `chance (A) op p` is `Σ_A op p * Σ_all` (a percentage or number `p`);
@@ -49,9 +49,8 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-/// The most atoms one group of linked statements may have (its cases are
-/// enumerated).
-pub const MAX_ATOMS: usize = 12;
+/// Budget for the decision tree, including branches pruned before a leaf.
+const DEFAULT_EVENT_NODES: usize = 65_536;
 /// The most kinds of case (see `Group`) one group may tell apart.
 pub const MAX_CASES: usize = 32;
 /// The most terms a comparison may expand to.
@@ -79,13 +78,13 @@ pub struct Chances {
 }
 
 /// Linked atoms and their cells. The ways the atoms can be true or false
-/// (bit `i` of `k` set: atom `i` true) that no statement of the file tells
+/// (entry `i` is the truth value of atom `i`) that no statement of the file tells
 /// apart count as one case: it gets one cell, the first of them, `reps[j]`
 /// for cell `j`.
 struct Group {
   atoms: Range<usize>,
   cells: Range<usize>,
-  reps: Vec<usize>,
+  reps: Vec<Vec<bool>>,
 }
 
 /// A chance a premise gives a value to.
@@ -105,7 +104,7 @@ impl Chances {
     let g = self.groups.iter().find(|g| g.cells.contains(&cell))?;
     g.atoms
       .contains(&atom)
-      .then(|| (g.reps[cell - g.cells.start] >> (atom - g.atoms.start)) & 1 == 1)
+      .then(|| g.reps[cell - g.cells.start][atom - g.atoms.start])
   }
 
   fn group_of_atom(&self, atom: &Term) -> Option<usize> {
@@ -434,12 +433,6 @@ impl Logic {
       members_of.push(Vec::new());
     }
     for members in members_of {
-      if members.len() > MAX_ATOMS {
-        return unsupported(format!(
-          "chances here link {} different statements through the events they share; at most {MAX_ATOMS} can be linked",
-          members.len()
-        ));
-      }
       // The events of the statements about these atoms.
       let mut evs: Vec<&Term> = Vec::new();
       for (e, a) in events.iter().zip(&per) {
@@ -450,23 +443,13 @@ impl Logic {
           evs.extend(e);
         }
       }
-      let size = 1usize << members.len();
-      let masks: Vec<Vec<bool>> = evs.iter().map(|e| event_mask(&members, e, size)).collect();
-      let mut seen: Vec<Vec<bool>> = Vec::new();
-      let mut reps: Vec<usize> = Vec::new();
-      for k in 0..size {
-        let signature: Vec<bool> = masks.iter().map(|m| m[k]).collect();
-        if !seen.contains(&signature) {
-          seen.push(signature);
-          reps.push(k);
-        }
-      }
-      if reps.len() > MAX_CASES {
-        return unsupported(format!(
-          "chances here tell apart {} different kinds of case in one group of statements; at most {MAX_CASES} are supported",
-          reps.len()
-        ));
-      }
+      let events: Vec<_> = evs.iter().map(|e| Event::compile(&members, e)).collect();
+      let reps = representatives(
+        members.len(),
+        &events,
+        budget("CANON_EVENT_NODES", DEFAULT_EVENT_NODES)?,
+        budget("CANON_EVENT_CASES", MAX_CASES)?,
+      )?;
       let first = cells.len();
       for k in 0..reps.len() {
         cells.push(Term::free(&format!("cell·{}", first + k), num.clone())?);
@@ -551,8 +534,12 @@ impl Logic {
   fn mask(&self, g: usize, e: &Term) -> Vec<bool> {
     let c = self.chances().expect("set_chances ran");
     let group = &c.groups[g];
-    let full = event_mask(&c.atoms[group.atoms.clone()], e, 1 << group.atoms.len());
-    group.reps.iter().map(|&k| full[k]).collect()
+    let event = Event::compile(&c.atoms[group.atoms.clone()], e);
+    group
+      .reps
+      .iter()
+      .map(|r| event.eval(r, 0).expect("complete assignment"))
+      .collect()
   }
 
   /// `Σ coef_k * cell_k` over group `g`, skipping zero coefficients.
@@ -1253,13 +1240,13 @@ impl Logic {
     let ways: Vec<usize> = if open.len() <= 3 {
       (0..1usize << open.len()).collect()
     } else {
-      vec![0, (1 << open.len()) - 1]
+      vec![0, usize::MAX]
     };
     let mut out = Vec::new();
     for way in ways.into_iter().take(MAX_WAYS) {
       let mut with = base.clone();
       for (i, (no, yes, y)) in open.iter().enumerate() {
-        if way >> i & 1 == 1 {
+        if way == usize::MAX || (way != 0 && way >> i & 1 == 1) {
           with.extend(yes.iter().cloned());
           self.assume_all([y], &mut with);
         } else {
@@ -1464,29 +1451,94 @@ fn events_of(t: &Term, out: &mut Vec<Term>) {
   }
 }
 
-/// For each of the `size` ways the `atoms` can go (bit `i` set: atom `i`
-/// true), whether event `e` holds.
-fn event_mask(atoms: &[Term], e: &Term, size: usize) -> Vec<bool> {
-  if let Some(v) = is_truth(e) {
-    return vec![v; size];
+fn budget(name: &str, default: usize) -> R<usize> {
+  match std::env::var(name) {
+    Ok(value) => value
+      .parse()
+      .map_err(|_| LogicError::Unsupported(format!("{name} must be a nonnegative integer"))),
+    Err(_) => Ok(default),
   }
-  if let Some((op, parts)) = connective(e) {
-    let m: Vec<Vec<bool>> = parts
-      .into_iter()
-      .map(|p| event_mask(atoms, p, size))
-      .collect();
-    return (0..size)
-      .map(|k| match op {
-        Op::Not => !m[0][k],
-        Op::And => m[0][k] && m[1][k],
-        Op::Or => m[0][k] || m[1][k],
-        Op::Imp => !m[0][k] || m[1][k],
-        Op::Iff => m[0][k] == m[1][k],
-      })
-      .collect();
+}
+
+enum Event {
+  Constant(bool),
+  Atom(usize),
+  Apply(Op, Vec<Event>),
+}
+
+impl Event {
+  fn compile(atoms: &[Term], e: &Term) -> Self {
+    if let Some(v) = is_truth(e) {
+      Self::Constant(v)
+    } else if let Some((op, parts)) = connective(e) {
+      Self::Apply(op, parts.into_iter().map(|p| Self::compile(atoms, p)).collect())
+    } else {
+      Self::Atom(atoms.iter().position(|a| a == e).expect("collected"))
+    }
   }
-  let i = atoms.iter().position(|a| a == e).expect("collected");
-  (0..size).map(|k| (k >> i) & 1 == 1).collect()
+
+  /// Some(v) certifies v for every completion of the first `open` atoms.
+  fn eval(&self, bits: &[bool], open: usize) -> Option<bool> {
+    let (op, parts) = match self {
+      Self::Constant(v) => return Some(*v),
+      Self::Atom(i) => return (*i >= open).then(|| bits[*i]),
+      Self::Apply(op, parts) => (op, parts),
+    };
+    let a = parts[0].eval(bits, open);
+    let b = || parts[1].eval(bits, open);
+    match op {
+      Op::Not => Some(!a?),
+      Op::Iff => Some(a? == b()?),
+      Op::And if a == Some(false) => Some(false),
+      Op::Or if a == Some(true) => Some(true),
+      Op::Imp if a == Some(false) => Some(true),
+      Op::And => match b() {
+        Some(false) => Some(false),
+        other => Some(a? && other?),
+      },
+      Op::Or => match b() {
+        Some(true) => Some(true),
+        other => Some(a? || other?),
+      },
+      Op::Imp => match b() {
+        Some(true) => Some(true),
+        other => Some(!a? || other?),
+      },
+    }
+  }
+}
+
+/// Visit assignments in the original binary order, high index first.
+/// Once every event is fixed, the entire subtree has one signature. Its
+/// first assignment has false in every undecided position. Never return
+/// a partial set of cases when a budget runs out.
+fn representatives(n: usize, events: &[Event], nodes: usize, cases: usize) -> R<Vec<Vec<bool>>> {
+  let mut bits = vec![false; n];
+  let mut open = n;
+  let mut reps = Vec::new();
+  let mut seen = std::collections::BTreeSet::new();
+  for _ in 0..nodes {
+    let signature: Option<Vec<bool>> = events.iter().map(|e| e.eval(&bits, open)).collect();
+    if let Some(values) = signature {
+      if seen.insert(values) {
+        if reps.len() >= cases {
+          return unsupported(format!("more than {cases} distinguishable chance cases in one group (CANON_EVENT_CASES)"));
+        }
+        reps.push(bits.clone());
+      }
+      while open < n && bits[open] {
+        bits[open] = false;
+        open += 1;
+      }
+      if open == n {
+        return Ok(reps);
+      }
+      bits[open] = true;
+    } else {
+      open -= 1;
+    }
+  }
+  unsupported(format!("chance expansion exhausted {nodes} decision nodes (CANON_EVENT_NODES)"))
 }
 
 /// Add `coef` to the coefficient of every cell in `mask`.
@@ -1800,6 +1852,37 @@ fn solve(n: usize, cons: &[Con]) -> Option<Vec<u128>> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn pruning_preserves_first_representatives_and_refuses_partial_results() {
+    use Event::{Apply, Atom, Constant};
+    for op in [Op::And, Op::Or, Op::Imp, Op::Iff] {
+      let events = [
+        Apply(op, vec![Atom(0), Atom(2)]),
+        Apply(Op::Or, vec![Atom(1), Apply(Op::Not, vec![Atom(2)])]),
+        Constant(false),
+      ];
+      let mut expected = vec![];
+      let mut signatures = std::collections::BTreeSet::new();
+      for k in 0..8 {
+        let (a, b, c) = (k & 1 != 0, k & 2 != 0, k & 4 != 0);
+        let value = match op {
+          Op::And => a && c,
+          Op::Or => a || c,
+          Op::Imp => !a || c,
+          Op::Iff => a == c,
+          Op::Not => unreachable!(),
+        };
+        if signatures.insert((value, b || !c)) {
+          expected.push(vec![a, b, c]);
+        }
+      }
+      assert_eq!(representatives(3, &events, 15, 8).unwrap(), expected);
+      assert!(representatives(3, &events, 1, 8).is_err());
+      assert!(representatives(3, &events, 15, expected.len() - 1).is_err());
+    }
+    assert_eq!(representatives(0, &[], 1, 1).unwrap(), vec![Vec::<bool>::new()]);
+  }
 
   #[test]
   fn compact_keeps_the_tightest_bound_in_each_direction() {

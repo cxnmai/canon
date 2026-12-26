@@ -294,16 +294,17 @@ true_: is true`, `'p -> 'claim -> bool believes: believes`).
 
 ## Where the rules reach
 
-### Chances linked through at most 12 statements
+### Linked chance events
 
-Statements are linked when chances share events. At most 12 may be linked;
-a thirteenth gives an error: "chances here link 13 different statements
-through the events they share". Split the file into arguments with fewer
-linked statements, or state fewer chances.
+Canon branches on atoms until the truth of every event in a linked group
+is fixed. A long conjunction alone needs just two cases. Six separately
+observable atoms can require 64 cases.
 
-There is also a limit of 32 distinguishable cases in a group. Even within
-those limits, the search for a distribution can run out of space while
-combining inequalities. Failure to find a distribution is inconclusive.
+Per group, `CANON_EVENT_NODES` budgets decision tree visits (default 65536)
+and `CANON_EVENT_CASES` budgets distinguishable cases (default 32).
+Both accept nonnegative integers. Exceeding either stops loading the file.
+Raising these budgets can increase memory and time sharply. A later search
+for a distribution can still be inconclusive.
 
 ### Readings: at most 16 combinations
 

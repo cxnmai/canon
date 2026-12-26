@@ -166,12 +166,12 @@ fn unrelated_statements_do_not_count_against_the_limit() {
 }
 
 #[test]
-fn too_many_linked_statements_are_refused_clearly() {
-  let names: Vec<String> = (0..13).map(|i| format!("e{i}")).collect();
+fn linked_events_are_charged_by_distinguishable_cases() {
+  let names: Vec<String> = (0..80).map(|i| format!("e{i}")).collect();
   let mut src: String = names.iter().map(|n| format!("{n}: {n}\n")).collect();
   src += &format!("prem P: chance ({}) = 1%\n", names.join(" and "));
-  let e = load_error(&src);
-  assert!(e.contains("link 13 different statements") && e.contains("at most 12"), "{e}");
+  src += &format!("clm C: chance ({}) < 2%\n", names.join(" and "));
+  assert!(says(&run(&src), "C", "proved"));
   // Statements nothing tells apart count as one kind of case.
   let few: String = names[..12]
     .iter()
@@ -187,7 +187,7 @@ fn too_many_linked_statements_are_refused_clearly() {
     .collect::<String>()
     + &format!("prem P: {} = 100%\n", six.join(" + "));
   let e = load_error(&src);
-  assert!(e.contains("64 different kinds of case") && e.contains("at most 32"), "{e}");
+  assert!(e.contains("more than 32 distinguishable chance cases"), "{e}");
 }
 
 #[test]

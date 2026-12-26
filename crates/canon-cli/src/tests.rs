@@ -874,12 +874,7 @@ fn chance_syntax_errors() {
     .map(|n| format!("{n}: {n}\n"))
     .collect::<String>()
     + &format!("prem P: chance ({}) = 1%\n", many.join(" and "));
-  assert!(
-    load(&thirteen)
-      .err()
-      .unwrap_or_default()
-      .contains("at most 12")
-  );
+  assert!(load(&thirteen).is_ok());
   assert!(load("a: a\nprem P: chance (a) = 0.1%\n").is_ok());
 }
 
