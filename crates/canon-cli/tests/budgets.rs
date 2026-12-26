@@ -40,3 +40,16 @@ fn every_reading_is_checked_after_an_override() {
   }
   std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn nested_parentheses_follow_the_requested_stack() {
+  let path = std::env::temp_dir().join(format!("canon-depth-{}.cn", std::process::id()));
+  std::fs::write(&path, format!("p: it rains\nprem P: {}p{}\n", "(".repeat(2700), ")".repeat(2700))).unwrap();
+  let file = path.to_str().unwrap();
+  let out = run(&["read", file]);
+  assert_eq!(out.status.code(), Some(2), "{out:?}");
+  assert!(String::from_utf8_lossy(&out.stderr).contains("nested too deeply"), "{out:?}");
+  let out = run(&["--budget", "depth=4096", "read", file]);
+  assert!(out.status.success(), "{out:?}");
+  std::fs::remove_file(path).unwrap();
+}

@@ -210,10 +210,19 @@ fn main() -> ExitCode {
     }
     args = tail;
   }
+  let depth = policy.depth;
   if let Err(e) = canon_logic::budget::install(policy) {
     eprintln!("canon: {e}");
     return ExitCode::from(2);
   }
+  let mut code = ExitCode::from(2);
+  if let Err(e) = canon_kernel::on_deep_stack(depth, || code = dispatch(args)) {
+    eprintln!("canon: cannot reserve checker stack: {e}");
+  }
+  code
+}
+
+fn dispatch(args: &[String]) -> ExitCode {
   let Some((cmd, rest)) = args.split_first() else {
     eprint!("{}", help::USAGE);
     return ExitCode::from(2);

@@ -127,8 +127,8 @@ impl Theory {
     if th.theory == self.id { Ok(()) } else { Err(E::ForeignTheorem) }
   }
 
-  /// Depth is bounded by construction (every `Type` is at most `MAX_DEPTH`
-  /// deep), and each node is visited once per theory.
+  /// Depth is bounded by construction (each type passed its thread’s depth
+  /// check), and each node is visited once per theory.
   pub fn check_type(&self, ty: &Type) -> R<()> {
     if ty.checked().within(self.id) {
       return Ok(());

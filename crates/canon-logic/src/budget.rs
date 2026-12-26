@@ -7,7 +7,8 @@ use std::sync::OnceLock;
 fn requires_finite(name: &str) -> bool {
   matches!(
     name,
-    "binder_top"
+    "depth"
+      | "binder_top"
       | "domain"
       | "wider_domain"
       | "small_numbers"
@@ -87,6 +88,7 @@ budgets! {
   count_tries: u128 = 300,
   counting_equalities: usize = 4000,
   diff_changes: usize = 24,
+  depth: u32 = canon_kernel::MAX_DEPTH,
   domain: usize = 3,
   equality_lemmas: usize = 60,
   explicit_instances: usize = 1024,

@@ -184,3 +184,32 @@ fn every_rule_rejects_foreign_theorems() {
     foreign
   );
 }
+
+#[test]
+fn deeper_stack_keeps_the_guard_and_checks_types_and_transitivity() {
+  let limit = MAX_DEPTH * 2;
+  canon_kernel::on_deep_stack(limit, || {
+    assert_eq!(canon_kernel::max_depth(), limit);
+    assert_eq!(deep_type(limit + 1).unwrap_err(), E::TooDeep);
+    assert_eq!(Term::free("x", deep_type(limit).unwrap()).unwrap_err(), E::TooDeep);
+    let thy = Theory::new();
+    let f = var("f", fun(b(), b()));
+    let chain = |name: &str| {
+      let mut x = var(name, b());
+      for _ in 0..limit - 6 {
+        x = Term::comb(&f, &x).unwrap();
+      }
+      x
+    };
+    let left = thy.refl(&chain("x")).unwrap();
+    let right = thy.refl(&chain("x")).unwrap();
+    assert!(thy.trans(&left, &right).is_ok());
+    let different = thy.refl(&chain("y")).unwrap();
+    assert_eq!(thy.trans(&left, &different).unwrap_err(), E::Mismatch);
+    on_small_stack(|| assert_eq!(deep_type(MAX_DEPTH + 1).unwrap_err(), E::TooDeep));
+  })
+  .unwrap();
+  assert_eq!(canon_kernel::max_depth(), MAX_DEPTH);
+  assert!(canon_kernel::on_deep_stack(u32::MAX, || panic!("must reject before spawn")).is_err());
+  assert!(canon_kernel::on_deep_stack(0, || panic!("must reject before spawn")).is_err());
+}

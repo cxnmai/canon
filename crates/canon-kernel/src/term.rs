@@ -3,12 +3,12 @@
 //! Equality and ordering ignore binder hints, so α-equivalence is `==`.
 //!
 //! Depth counts type nesting too (a node is deeper than its type), so every
-//! recursion over a term, its types included, is bounded by `MAX_DEPTH`.
+//! recursion over a term, its types included, is bounded by the active depth guard.
 //! Traversals visit each shared node once (memoized on node identity), so
 //! terms with heavy sharing cost time linear in their *graph*, not tree, size.
 
 use crate::types::{Checked, HashMap, HashSet, Name, SHALLOW, Type, cmp_names, hash_of};
-use crate::{KernelError, MAX_DEPTH};
+use crate::{KernelError, max_depth};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -23,7 +23,7 @@ pub struct Term(Arc<Node>);
 struct Node {
   kind: Kind,
   ty: Type,
-  /// 1 + max(children's depth, the type's depth); never above `MAX_DEPTH`.
+  /// 1 + max(children's depth, the type's depth); never above the active depth guard.
   depth: u32,
   /// 1 + the largest dangling bound index, or 0 if none.
   loose: u32,
@@ -75,7 +75,7 @@ impl Term {
     };
     let open = open || ty.is_open();
     let depth = children.max(ty.depth()) + 1;
-    if depth > MAX_DEPTH {
+    if depth > max_depth() {
       return Err(KernelError::TooDeep);
     }
     let hash = match &kind {
