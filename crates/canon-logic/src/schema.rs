@@ -82,12 +82,29 @@ impl<K: Hash + Eq + Clone, V: Clone> Memo<K, V> {
 /// A question to the prover: the premises, the goal, and how both are spelled,
 /// because terms that differ in the names of bound variables only are equal
 /// and a proof takes its names from the statements it was asked about.
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(crate) struct Question(String, Vec<Term>, Term);
+#[derive(Clone, Eq)]
+pub(crate) struct Question(Vec<Term>, Term);
+
+impl PartialEq for Question {
+  fn eq(&self, other: &Self) -> bool {
+    self.0.len() == other.0.len()
+      && self.1.same_spelling(&other.1)
+      && self.0.iter().zip(&other.0).all(|(a, b)| a.same_spelling(b))
+  }
+}
+
+// The cached term hashes ignore hints. Resolve spelling differences on a hit
+// without formatting a shared graph as a potentially exponential tree.
+impl Hash for Question {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.0.hash(state);
+    self.1.hash(state);
+  }
+}
 
 impl Question {
   pub(crate) fn new(premises: &[Term], goal: &Term) -> Question {
-    Question(format!("{premises:?}{goal:?}"), premises.to_vec(), goal.clone())
+    Question(premises.to_vec(), goal.clone())
   }
 }
 
@@ -160,6 +177,22 @@ impl Logic {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn questions_preserve_hints_and_sharing() {
+    let l = Logic::new_classical().unwrap();
+    let x = l.parse("every x : bool. x").unwrap();
+    let y = l.parse("every y : bool. y").unwrap();
+    assert_eq!(x, y);
+    assert!(Question::new(&[], &x) != Question::new(&[], &y));
+    let mut goal = x.clone();
+    for _ in 0..40 {
+      goal = Term::mk_eq(&goal, &goal).unwrap();
+    }
+    let question = Question::new(std::slice::from_ref(&x), &goal);
+    assert!(question == Question::new(&[x], &goal));
+    assert!(question != Question::new(&[y], &goal));
+  }
 
   /// Theorems over `p` and `q` whose hypotheses overlap what they state.
   fn theorems(l: &Logic) -> Vec<Thm> {
