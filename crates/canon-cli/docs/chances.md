@@ -314,7 +314,7 @@ because the groups differ in size. `--example triage` is the file above.
 
 ## Limits
 
-- Statements linked through chances may involve at most 12 others.
+- Large linked events can exhaust the case or decision budget. See `canon docs limits`.
 - Chances cannot sit inside `every` or `some`. To talk about a group, use
   `canon docs groups`.
 - `ought`, `may` and `always` cannot go inside `chance (...)`.
