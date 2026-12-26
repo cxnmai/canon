@@ -80,6 +80,7 @@ Options:
   --all        all four
   --json       for programs: the verdicts, what they rest on and the
                counterexamples as JSON (the format may still change)
+               With --all, includes the plain text report in `report`.
 
 Exit status: 0 when every goal meets its expectation (a `clm` holds, an
 `rfte` does not, a `qstn` always does), 1 when some goal does not, 2 when the

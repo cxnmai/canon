@@ -154,6 +154,7 @@ impl Logic {
   /// The placeholder `count` (its body always in parentheses). Builds
   /// numbers first.
   pub fn add_counts(&mut self) -> R<()> {
+    self.forget();
     if self.thy.const_type(COUNT).is_some() {
       return Ok(());
     }
@@ -170,6 +171,7 @@ impl Logic {
   /// `t` with each comparison of a count as its definition applied to the
   /// property. A count anywhere else is an error.
   pub fn count(&mut self, t: &Term, side: Side) -> R<Term> {
+    self.forget();
     if self.thy.const_type(COUNT).is_none() {
       return Ok(t.clone());
     }

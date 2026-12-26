@@ -67,7 +67,31 @@ impl Logic {
   /// `⊢ t = t'`, `t'` the normal form of `t` under `rules`.
   pub fn rewrite(&self, rules: &[Rule], t: &Term) -> R<Thm> {
     let mut fuel = FUEL;
-    self.rw(rules, t, &mut fuel)
+    self.or_refl(t, self.rw(rules, t, &mut fuel)?)
+  }
+
+  /// `th`, or `⊢ t = t` where a conversion changed nothing.
+  pub(crate) fn or_refl(&self, t: &Term, th: Option<Thm>) -> R<Thm> {
+    Ok(match th {
+      Some(th) => th,
+      None => self.thy.refl(t)?,
+    })
+  }
+
+  /// `⊢ f x = f' x'` for `t = f x` from what its parts became; `None` when
+  /// neither changed.
+  pub(crate) fn comb_parts(&self, t: &Term, ft: Option<Thm>, xt: Option<Thm>) -> R<Option<Thm>> {
+    if ft.is_none() && xt.is_none() {
+      return Ok(None);
+    }
+    let (f, x) = t
+      .dest_comb()
+      .ok_or(LogicError::Shape("comb_parts: not an application"))?;
+    Ok(Some(
+      self
+        .thy
+        .mk_comb(&self.or_refl(f, ft)?, &self.or_refl(x, xt)?)?,
+    ))
   }
 
   /// `⊢ l = r` when both sides have one normal form under `rules`.
@@ -90,12 +114,13 @@ impl Logic {
     Ok(self.thy.trans(&lt, &self.sym(&rt)?)?)
   }
 
-  fn rw(&self, rules: &[Rule], t: &Term, fuel: &mut usize) -> R<Thm> {
+  /// `⊢ t = t'`, or `None` when no rule applies in `t`.
+  fn rw(&self, rules: &[Rule], t: &Term, fuel: &mut usize) -> R<Option<Thm>> {
     let thy = &self.thy;
     let th = match t.view() {
       View::Comb(f, x) => {
         let (ft, xt) = (self.rw(rules, f, fuel)?, self.rw(rules, x, fuel)?);
-        thy.mk_comb(&ft, &xt)?
+        self.comb_parts(t, ft, xt)?
       },
       // Under a binder: open it with a variable no word or rule can name.
       View::Abs(hint, ty) => {
@@ -104,21 +129,28 @@ impl Logic {
           unreachable!("fresh gives a variable")
         };
         let (v, body) = t.dest_abs(name).expect("abstraction")?;
-        let bt = self.rw(rules, &body, fuel)?;
-        if rhs(&bt) == body { thy.refl(t)? } else { thy.abs(&v, &bt)? }
+        match self.rw(rules, &body, fuel)? {
+          Some(bt) if rhs(&bt) != body => Some(thy.abs(&v, &bt)?),
+          _ => None,
+        }
       },
-      _ => thy.refl(t)?,
+      _ => None,
     };
-    let t1 = rhs(&th);
+    let t1 = th.as_ref().map_or_else(|| t.clone(), rhs);
     for rule in rules {
       if let Some(step) = self.apply_rule(rule, &t1)? {
         if *fuel == 0 {
           return Err(LogicError::Shape("rewrite: out of fuel"));
         }
         *fuel -= 1;
-        let th = thy.trans(&th, &step)?;
-        let more = self.rw(rules, &rhs(&th), fuel)?;
-        return Ok(thy.trans(&th, &more)?);
+        let th = match th {
+          Some(th) => thy.trans(&th, &step)?,
+          None => step,
+        };
+        return Ok(Some(match self.rw(rules, &rhs(&th), fuel)? {
+          Some(more) => thy.trans(&th, &more)?,
+          None => th,
+        }));
       }
     }
     Ok(th)

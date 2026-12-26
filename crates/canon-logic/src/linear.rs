@@ -16,13 +16,13 @@
 use crate::arith::too_big;
 use crate::num::{rhs, strip};
 use crate::rewrite::{Rule, term_cmp};
+use crate::schema::FastMap;
 use crate::{Logic, LogicError, R};
 use canon_kernel::{Term, Thm, Type, View};
 use num_bigint::{BigInt, BigUint, Sign};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
 use std::cmp::Ordering;
-use std::collections::HashMap;
 
 fn is_const(t: &Term, name: &str) -> bool {
   matches!(t.view(), View::Const(c, _) if &**c == name)
@@ -63,6 +63,10 @@ impl Ops {
     Ok(Term::comb(&self.suc, a)?)
   }
 }
+
+/// The facts a refutation adds up: each multiplier (never zero), with the
+/// conclusion and hypotheses of its fact.
+pub(crate) type Certificate = Vec<(BigInt, Term, Vec<Term>)>;
 
 /// A linear form as data: coefficient per unknown, and a constant.
 #[derive(Clone, Debug)]
@@ -213,7 +217,7 @@ impl Elim {
       }
     }
     // An equality: substitute an unknown away.
-    let mut keys: HashMap<(&[BigInt], &BigInt), usize> = HashMap::new();
+    let mut keys: FastMap<(&[BigInt], &BigInt), usize> = FastMap::default();
     for (i, r) in self.rows.iter().enumerate() {
       keys.insert((&r.a, &r.c), i);
     }
@@ -330,13 +334,13 @@ impl Elim {
   /// Multipliers over the input rows for the combination `node` is.
   fn certificate(&self, node: usize, inputs: usize) -> Vec<BigInt> {
     // Rational multipliers `(m, den)`, computed once per node reached.
-    let mut memo: HashMap<usize, (Vec<BigInt>, BigInt)> = HashMap::new();
+    let mut memo: FastMap<usize, (Vec<BigInt>, BigInt)> = FastMap::default();
     let (m, _) = self.multipliers(node, inputs, &mut memo);
     let g = m.iter().fold(BigInt::zero(), |g, x| g.gcd(x));
     m.into_iter().map(|x| x / &g).collect()
   }
 
-  fn multipliers(&self, node: usize, inputs: usize, memo: &mut HashMap<usize, (Vec<BigInt>, BigInt)>) -> (Vec<BigInt>, BigInt) {
+  fn multipliers(&self, node: usize, inputs: usize, memo: &mut FastMap<usize, (Vec<BigInt>, BigInt)>) -> (Vec<BigInt>, BigInt) {
     if let Some(v) = memo.get(&node) {
       return v.clone();
     }
@@ -373,7 +377,7 @@ impl Elim {
 #[derive(Default)]
 struct RowSet {
   rows: Vec<Row>,
-  at: HashMap<Vec<BigInt>, usize>,
+  at: FastMap<Vec<BigInt>, usize>,
 }
 
 impl RowSet {
@@ -411,7 +415,7 @@ fn farkas(forms: &[Form]) -> Option<Vec<BigInt>> {
 
 impl Logic {
   pub(crate) fn ops(&self) -> R<Ops> {
-    let k = |n: &str| self.parse(n);
+    let k = |n: &str| self.konst(n);
     Ok(Ops {
       add: k("num_add")?,
       mul: k("num_mul")?,
@@ -454,7 +458,7 @@ impl Logic {
   /// `⊢ (a <= b) = some d. b = a + d`.
   fn le_unfold(&self, a: &Term, b: &Term) -> R<Thm> {
     let def = self.num_def("num_le")?;
-    self.unfold_def(&def, &self.parse("num_le")?, &[a.clone(), b.clone()])
+    self.unfold_def(&def, &self.konst("num_le")?, &[a.clone(), b.clone()])
   }
 
   /// `⊢ a <= b` from `⊢ b = a + d`.
@@ -489,7 +493,7 @@ impl Logic {
   fn add_num_cases(&mut self) -> R<()> {
     let thy = &self.thy;
     let o = self.ops()?;
-    let zero = self.parse("num_zero")?;
+    let zero = self.konst("num_zero")?;
     let n = Self::nvar("n")?;
     // n = 0 or some e. n = suc e
     let num_cases = {
@@ -526,7 +530,7 @@ impl Logic {
       Ok(th)
     };
     let law = |rules: &[Rule], vs: &[&str], src: &str| -> R<Thm> { all(vs, self.rewrite_eq(rules, &self.nt(src)?)?) };
-    let zero = self.parse("num_zero")?;
+    let zero = self.konst("num_zero")?;
     let (m, n, a, b, c, d) = (v("m")?, v("n")?, v("a")?, v("b")?, v("c")?, v("d")?);
     let mut out: Vec<(&'static str, Thm)> = vec![
       (
@@ -732,7 +736,7 @@ impl Logic {
   pub(crate) fn lin_nf(&self, t: &Term) -> R<Thm> {
     let thy = &self.thy;
     let o = self.ops()?;
-    if self.numeral_value_big(t).is_some() {
+    if self.is_numeral(t) {
       return Ok(thy.refl(t)?);
     }
     let (h, args) = strip(t);
@@ -745,17 +749,17 @@ impl Logic {
         Ok(thy.trans(&th, &self.lin_merge(&o, &p, &q)?)?)
       },
       (View::Const(c, _), [a, b]) if &**c == "num_mul" => {
-        if self.numeral_value_big(a).is_some() {
+        if self.is_numeral(a) {
           let nb = self.lin_nf(b)?;
           let th = self.ap_term(&Term::comb(&o.mul, a)?, &nb)?;
           return Ok(thy.trans(&th, &self.lin_scale(&o, a, &rhs(&nb))?)?);
         }
-        if self.numeral_value_big(b).is_some() {
+        if self.is_numeral(b) {
           let sw = self.lemma_at("mul_comm", &[a, b])?;
           return Ok(thy.trans(&sw, &self.lin_nf(&rhs(&sw))?)?);
         }
         let (na, nb) = (self.lin_nf(a)?, self.lin_nf(b)?);
-        if self.numeral_value_big(&rhs(&na)).is_some() || self.numeral_value_big(&rhs(&nb)).is_some() {
+        if self.is_numeral(&rhs(&na)) || self.is_numeral(&rhs(&nb)) {
           let th = thy.mk_comb(&self.ap_term(&o.mul, &na)?, &nb)?;
           return Ok(thy.trans(&th, &self.lin_nf(&rhs(&th))?)?);
         }
@@ -814,6 +818,15 @@ impl Logic {
 
   // ---- facts and refutation ----
 
+  /// `lin_facts` of `{t} ⊢ t`.
+  pub(crate) fn assumed_facts(&self, t: &Term) -> R<Vec<Thm>> {
+    self.number_facts.get(t, || {
+      let mut out = Vec::new();
+      self.lin_facts(&self.thy.assume(t)?, &mut out)?;
+      Ok(out)
+    })
+  }
+
   /// `⊢ L <= R` facts (normal forms) that follow directly from `th`: its
   /// conjuncts that compare numbers, with `a < b` as `suc a <= b`, `a = b`
   /// as two facts, and `not (a <= b)` as `suc b <= a`.
@@ -830,7 +843,7 @@ impl Logic {
     } else if let Some((a, b)) = bin(&t, "num_lt") {
       vec![thy.eq_mp(&self.unfold_lt(a, b)?, th)?]
     } else if let Some((a, b)) = t.dest_eq().filter(|(a, _)| a.ty() == &o.num) {
-      let zero = self.parse("num_zero")?;
+      let zero = self.konst("num_zero")?;
       let ab = thy.trans(&self.sym(th)?, &self.sym(&self.lemma_at("add_zero", &[a])?)?)?; // b = a + 0
       let ba = thy.trans(th, &self.sym(&self.lemma_at("add_zero", &[b])?)?)?; // a = b + 0
       vec![self.le_intro(a, b, &zero, &ab)?, self.le_intro(b, a, &zero, &ba)?]
@@ -864,7 +877,7 @@ impl Logic {
   /// `⊢ (a < b) = (suc a <= b)`.
   fn unfold_lt(&self, a: &Term, b: &Term) -> R<Thm> {
     let def = self.num_def("num_lt")?;
-    self.unfold_def(&def, &self.parse("num_lt")?, &[a.clone(), b.clone()])
+    self.unfold_def(&def, &self.konst("num_lt")?, &[a.clone(), b.clone()])
   }
 
   /// `R - L` for each normalised fact `L <= R`.
@@ -895,15 +908,13 @@ impl Logic {
   pub(crate) fn lin_lemmas(&self, facts: &[Thm], atoms: &[Term]) -> R<Vec<Thm>> {
     const MAX_LEMMAS: usize = 256;
     const MAX_CHECKS: usize = 20_000;
-    let thy = &self.thy;
     let o = self.ops()?;
     let base = self.diffs(facts)?;
     // Each literal with its facts and their forms.
     let mut lits: Vec<(usize, Term, Vec<Thm>, Vec<Form>)> = Vec::new();
     for (i, a) in atoms.iter().enumerate() {
       for lit in [a.clone(), Term::comb(&o.not, a)?] {
-        let mut fs = Vec::new();
-        self.lin_facts(&thy.assume(&lit)?, &mut fs)?;
+        let fs = self.assumed_facts(&lit)?;
         if !fs.is_empty() {
           let forms = self.diffs(&fs)?;
           lits.push((i, lit, fs, forms));
@@ -979,7 +990,15 @@ impl Logic {
     let Some(mult) = farkas(&self.diffs(facts)?) else {
       return Ok(None);
     };
-    Ok(too_big(self.replay(facts, &mult))?.flatten())
+    let key: Certificate = facts
+      .iter()
+      .zip(&mult)
+      .filter(|(_, c)| !c.is_zero())
+      .map(|(f, c)| (c.clone(), f.concl().clone(), f.hyps().to_vec()))
+      .collect();
+    self
+      .refutations
+      .get(&key, || Ok(too_big(self.replay(facts, &mult))?.flatten()))
   }
 
   /// `lin_refute`, then with what holds because numbers are whole: a bound
@@ -1062,7 +1081,7 @@ impl Logic {
       let mut left = Vec::new();
       for t in tries {
         let mut with = facts.clone();
-        self.lin_facts(&self.thy.assume(&t)?, &mut with)?;
+        with.extend(self.assumed_facts(&t)?);
         let Some(f) = self.lin_refute(&with)? else {
           left.push(t);
           continue;
@@ -1150,18 +1169,25 @@ impl Logic {
   /// decided without the kernel (`clash_proof` proves it). Terms arithmetic
   /// cannot take apart count as unknowns.
   pub(crate) fn clash(&self, literals: &[&Term]) -> bool {
-    let mut forms = Vec::new();
-    for t in literals {
-      self.literal_forms(t, &mut forms);
-    }
-    farkas(&forms).is_some()
+    let key: Vec<Term> = literals.iter().map(|t| (*t).clone()).collect();
+    let decide = || {
+      let mut forms = Vec::new();
+      for t in literals {
+        self.literal_forms(t, &mut forms);
+      }
+      Ok(farkas(&forms).is_some())
+    };
+    self
+      .clashes
+      .get(&key, decide)
+      .expect("deciding a clash never fails")
   }
 
   /// `⊢ l1 => … => not ln` for literals that `clash`.
   pub(crate) fn clash_proof(&self, literals: &[&Term]) -> R<Option<Thm>> {
     let mut facts = Vec::new();
     for t in literals {
-      self.lin_facts(&self.thy.assume(t)?, &mut facts)?;
+      facts.extend(self.assumed_facts(t)?);
     }
     let Some(fls) = self.lin_refute(&facts)? else { return Ok(None) };
     let (last, rest) = literals.split_last().expect("at least one literal");
@@ -1258,14 +1284,13 @@ impl Logic {
 
   /// `Γ ⊢ goal` for a comparison or a negated comparison, from facts, by refutation.
   pub(crate) fn lin_prove(&self, facts: &[Thm], goal: &Term) -> R<Option<Thm>> {
-    let thy = &self.thy;
     let o = self.ops()?;
     if let Some((n, inner)) = goal.dest_comb()
       && is_const(n, "not")
       && self.is_comparison(inner)
     {
       let mut more = facts.to_vec();
-      self.lin_facts(&thy.assume(inner)?, &mut more)?;
+      more.extend(self.assumed_facts(inner)?);
       return match self.lin_refute_whole(&more)? {
         Some(f) => Ok(Some(self.not_intro(&self.disch(inner, &f)?)?)),
         None => Ok(None),
@@ -1282,7 +1307,7 @@ impl Logic {
     }
     let neg = Term::comb(&o.not, goal)?;
     let mut more = facts.to_vec();
-    self.lin_facts(&thy.assume(&neg)?, &mut more)?;
+    more.extend(self.assumed_facts(&neg)?);
     match self.lin_refute_whole(&more)? {
       Some(f) => Ok(Some(self.ccontr(goal, &f)?)),
       None => Ok(None),

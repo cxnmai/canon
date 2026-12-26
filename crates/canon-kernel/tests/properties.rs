@@ -4,6 +4,7 @@
 
 use canon_kernel::{Term, Theory, Thm, Type, View};
 use std::cmp::Ordering;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 struct Rng(u64);
 impl Rng {
@@ -147,4 +148,73 @@ fn inst_round_trip_with_fresh_variable() {
 
 fn fun(a: Type, b: Type) -> Type {
   Type::fun(a, b).unwrap()
+}
+
+fn hash(t: &impl Hash) -> u64 {
+  let mut h = DefaultHasher::new();
+  t.hash(&mut h);
+  h.finish()
+}
+
+/// `t` built again from its leaves, sharing no node with it, with every
+/// binder renamed.
+fn rebuild(t: &Term, n: &mut u32) -> Term {
+  match t.view() {
+    View::Free(name, _) => Term::free(name, t.ty().clone()).unwrap(),
+    View::Const(name, _) => Term::constant(name, t.ty().clone()).unwrap(),
+    View::Comb(f, x) => Term::comb(&rebuild(f, n), &rebuild(x, n)).unwrap(),
+    _ => {
+      *n += 1;
+      let (v, body) = t.dest_abs(&format!("renamed{n}")).unwrap().unwrap();
+      Term::abs(&v, &rebuild(&body, n)).unwrap()
+    },
+  }
+}
+
+/// Equality rejects on a stored hash first, so equal terms must hash alike
+/// however they were built.
+#[test]
+fn equal_terms_have_equal_hashes_however_built() {
+  let mut rng = Rng(0x4A5_4000);
+  let small: Vec<Term> = (0..300).map(|_| rand_term(&mut rng, &b(), 2)).collect();
+  let mut pairs = 0;
+  for t in &small {
+    let again = rebuild(t, &mut 0);
+    assert_eq!(t.cmp(&again), Ordering::Equal);
+    assert_eq!(t, &again);
+    assert_eq!(hash(t), hash(&again));
+    for u in &small {
+      assert_eq!(t == u, t.cmp(u) == Ordering::Equal);
+      pairs += usize::from(t == u);
+    }
+  }
+  assert!(pairs > small.len(), "no equal terms were met");
+}
+
+/// Hypotheses are merged as sorted lists: the result must be the sorted union,
+/// whatever the overlap.
+#[test]
+fn hypotheses_are_the_sorted_union() {
+  let thy = Theory::new();
+  let mut rng = Rng(0x0041_1BAD);
+  let x = Term::free("x", b()).unwrap();
+  // {x = x, …} ⊢ x = x with a chosen set of hypotheses, by chained TRANS.
+  let mut pool: Vec<Thm> = Vec::new();
+  for _ in 0..40 {
+    let h = Term::mk_eq(&x, &rand_term(&mut rng, &b(), 2)).unwrap();
+    let there = thy.assume(&h).unwrap();
+    let back = Term::mk_eq(h.dest_eq().unwrap().1, &x).unwrap();
+    pool.push(thy.trans(&there, &thy.assume(&back).unwrap()).unwrap());
+  }
+  for _ in 0..2000 {
+    let (i, j) = (rng.below(40) as usize, rng.below(40) as usize);
+    let th = thy.trans(&pool[i], &pool[j]).unwrap();
+    let mut want: Vec<Term> = [pool[i].hyps(), pool[j].hyps()].concat();
+    want.sort();
+    want.dedup();
+    assert_eq!(th.hyps(), want);
+    if th.hyps().len() < 12 {
+      pool[i] = th;
+    }
+  }
 }

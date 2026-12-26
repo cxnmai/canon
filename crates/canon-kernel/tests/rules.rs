@@ -338,3 +338,53 @@ fn fun(a: Type, b: Type) -> Type {
 fn tapp(op: &str, args: Vec<Type>) -> Type {
   Type::app(op, args).unwrap()
 }
+
+/// A term built in one theory and accepted there must be judged afresh in
+/// another: what a node remembers names the theory that accepted it.
+#[test]
+fn a_term_accepted_in_one_theory_is_refused_in_another() {
+  let (mut one, mut two) = (Theory::new(), Theory::new());
+  one.new_type("t", 0).unwrap();
+  one.new_constant("c", &tapp("t", vec![])).unwrap();
+  let c = Term::constant("c", tapp("t", vec![])).unwrap();
+  let whole = eq(&c, &c);
+  let unknown_type = E::UnknownType("t".into());
+  for _ in 0..2 {
+    assert!(one.check_term(&whole).is_ok());
+    assert_eq!(two.check_term(&whole).unwrap_err(), unknown_type);
+    assert_eq!(two.check_type(c.ty()).unwrap_err(), unknown_type);
+    assert_eq!(two.refl(&c).unwrap_err(), unknown_type);
+  }
+  // The type alone is not enough, and `c` at another type is another matter.
+  two.new_type("t", 0).unwrap();
+  assert_eq!(two.assume(&whole).unwrap_err(), E::UnknownConstant("c".into()));
+  two.new_constant("c", &b()).unwrap();
+  assert!(one.check_term(&whole).is_ok());
+  assert!(two.check_term(&whole).is_err());
+}
+
+/// A refused term must stay refused until the theory declares what it lacks,
+/// and the parts that were fine must not vouch for the whole.
+#[test]
+fn a_refused_term_is_not_remembered_as_accepted() {
+  let mut thy = Theory::new();
+  let (x, c) = (var("x", b()), Term::constant("c", b()).unwrap());
+  let refused = || E::UnknownConstant("c".into());
+  let terms = [eq(&x, &c), eq(&c, &x), lam(&x, &c), app(&lam(&x, &eq(&x, &c)), &x)];
+  for t in &terms {
+    for _ in 0..2 {
+      assert_eq!(thy.check_term(t).unwrap_err(), refused());
+    }
+    assert!(thy.check_term(&x).is_ok());
+    assert_eq!(thy.refl(t).unwrap_err(), refused());
+  }
+  // An undeclared type hidden in a binder, below an accepted body.
+  let hidden = lam(&var("y", tapp("t", vec![])), &x);
+  assert_eq!(thy.check_term(&hidden).unwrap_err(), E::UnknownType("t".into()));
+  assert_eq!(thy.check_term(&hidden).unwrap_err(), E::UnknownType("t".into()));
+  thy.new_constant("c", &b()).unwrap();
+  for t in &terms {
+    assert!(thy.check_term(t).is_ok());
+  }
+  assert!(thy.check_term(&hidden).is_err());
+}

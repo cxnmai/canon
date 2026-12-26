@@ -118,6 +118,7 @@ impl Logic {
   /// The placeholders `ought`, `may`, `always` (prefix, like `not`) and their
   /// definitions over situations.
   pub fn add_deontic(&mut self) -> R<()> {
+    self.forget();
     if self.thy.const_type("ought_at").is_some() {
       return Ok(());
     }
@@ -146,6 +147,7 @@ impl Logic {
 
   /// Use `d` to lift and unlift.
   pub fn set_deontic(&mut self, d: Deontic) {
+    self.forget();
     self.deontic = Some(Box::new(d));
   }
 

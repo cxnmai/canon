@@ -9,6 +9,7 @@
 
 use crate::num::{rhs, strip};
 use crate::rewrite::Rule;
+use crate::schema::Question;
 use crate::{Logic, LogicError, R};
 use canon_kernel::{KernelError, Term, Thm, Type, View};
 use canon_syntax::Assoc;
@@ -30,11 +31,9 @@ const DEFS: [(&str, &str); 7] = [
   ),
 ];
 
-/// Number facts already derived, by the statement they come from, and what
-/// was found of the comparisons in a problem.
+/// What was found of the comparisons in a problem.
 #[derive(Default)]
 pub(crate) struct Numeric {
-  facts: std::collections::BTreeMap<Term, Vec<Thm>>,
   settled: Vec<Settled>,
 }
 
@@ -47,7 +46,14 @@ struct Settled {
 
 impl Logic {
   pub(crate) fn num_ty() -> R<Type> {
-    Ok(Type::app("num", Vec::new())?)
+    static NUM: std::sync::OnceLock<Type> = std::sync::OnceLock::new();
+    match NUM.get() {
+      Some(ty) => Ok(ty.clone()),
+      None => {
+        let ty = Type::app("num", Vec::new())?;
+        Ok(NUM.get_or_init(|| ty).clone())
+      },
+    }
   }
 
   pub(crate) fn num_def(&self, name: &str) -> R<Thm> {
@@ -81,12 +87,12 @@ impl Logic {
   /// `⊢ every n. body` for an equation `body`, by induction on `n`: each case
   /// by rewriting with `rules` (the step also with the hypothesis).
   fn ind_rw(&self, n: &Term, body: &Term, rules: &[Rule]) -> R<Thm> {
-    let zero = self.parse("num_zero")?;
+    let zero = self.konst("num_zero")?;
     let base = self.rewrite_eq(rules, &self.subst(body, n, &zero)?)?;
     let ih = self.thy.assume(body)?;
     let mut with = rules.to_vec();
     with.push(self.rule(&ih, false)?);
-    let sn = Term::comb(&self.parse("num_suc")?, n)?;
+    let sn = Term::comb(&self.konst("num_suc")?, n)?;
     let step = self.rewrite_eq(&with, &self.subst(body, n, &sn)?)?;
     let step = self.generalize(n, &self.disch(body, &step)?)?;
     self.induct(n, body, &base, &step)
@@ -99,7 +105,7 @@ impl Logic {
     let def = self.num_def(name)?;
     let c = self.parse(name)?;
     let (m, n) = (Self::nvar("m")?, Self::nvar("n")?);
-    let (zero, succ) = (self.parse("num_zero")?, self.parse("num_suc")?);
+    let (zero, succ) = (self.konst("num_zero")?, self.konst("num_suc")?);
     let num = Self::num_ty()?;
     let fty = Type::fun(num.clone(), Type::fun(num.clone(), num.clone())?)?;
     let un = self.unfold_def(&def, &c, &[m.clone(), n.clone()])?; // c m n = num_rec E F n
@@ -172,7 +178,7 @@ impl Logic {
     let add_lcomm = {
       let at = |th: &Thm, a: &Term, b: &Term| -> R<Thm> { self.spec(b, &self.spec(a, th)?) };
       let at3 = |th: &Thm, a: &Term, b: &Term, c: &Term| -> R<Thm> { self.spec(c, &at(th, a, b)?) };
-      let addc = self.parse("num_add")?;
+      let addc = self.konst("num_add")?;
       let t1 = self.sym(&at3(&add_assoc, &m, &n, &p)?)?; // m + (n + p) = (m + n) + p
       let t2 = self.ap_thm(&self.ap_term(&addc, &at(&add_comm, &m, &n)?)?, &p)?; // (m + n) + p = (n + m) + p
       let t3 = at3(&add_assoc, &n, &m, &p)?; // (n + m) + p = n + (m + p)
@@ -206,8 +212,8 @@ impl Logic {
 
     // Binary numerals.
     let (b0_def, b1_def) = (self.num_def("num_bit0")?, self.num_def("num_bit1")?);
-    let b0 = self.parse("num_bit0")?;
-    let b1 = self.parse("num_bit1")?;
+    let b0 = self.konst("num_bit0")?;
+    let b1 = self.konst("num_bit1")?;
     let unfold_bit = |c: &Term, def: &Thm| -> R<Thm> { all(&[&n], self.unfold_def(def, c, std::slice::from_ref(&n))?) };
     let (b0_eq, b1_eq) = (unfold_bit(&b0, &b0_def)?, unfold_bit(&b1, &b1_def)?);
     let mut bit_rules = mul2.clone();
@@ -230,7 +236,7 @@ impl Logic {
     ];
 
     // n ≠ n + suc k, by induction on n.
-    let (zero, succ) = (self.parse("num_zero")?, self.parse("num_suc")?);
+    let (zero, succ) = (self.konst("num_zero")?, self.konst("num_suc")?);
     let nums = self.nums.as_deref().expect("built");
     let (suc_inj, suc_nz) = (nums.thm("suc_inj").clone(), nums.thm("suc_nz").clone());
     let no_wrap = {
@@ -266,7 +272,7 @@ impl Logic {
     // not ((n + suc k) <= n).
     let le_wrap = {
       let le_def = self.num_def("num_le")?;
-      let lec = self.parse("num_le")?;
+      let lec = self.konst("num_le")?;
       let lhs_t = self.nt("num_add n (num_suc k)")?;
       let u = self.unfold_def(&le_def, &lec, &[lhs_t.clone(), n.clone()])?; // (n + suc k <= n) = some d. n = (n + suc k) + d
       let h = thy.assume(u.concl().dest_eq().unwrap().0)?;
@@ -287,7 +293,7 @@ impl Logic {
     // `num_cond T m n = m` and `num_cond F m n = n`, from SELECT.
     let cond_laws = {
       let (mt, nt) = (Self::nvar("m")?, Self::nvar("n")?);
-      let cond = self.parse("num_cond")?;
+      let cond = self.konst("num_cond")?;
       let sel = self
         .thy
         .inst_type(&[("a", Self::num_ty()?)], self.nums.as_deref().expect("built").thm("select"))?;
@@ -386,9 +392,14 @@ impl Logic {
     canon_syntax::numeral_value_big(t)
   }
 
+  /// Whether `t` is a binary numeral.
+  pub(crate) fn is_numeral(&self, t: &Term) -> bool {
+    canon_syntax::is_numeral(t)
+  }
+
   /// `num_cond b x y`: `x` if `b` holds, else `y` (by choice).
   pub fn num_cond(&self, b: &Term, x: &Term, y: &Term) -> R<Term> {
-    let c = self.parse("num_cond")?;
+    let c = self.konst("num_cond")?;
     Ok(Term::comb(&Term::comb(&Term::comb(&c, b)?, x)?, y)?)
   }
 
@@ -398,9 +409,14 @@ impl Logic {
     if !self.nums.as_deref().is_some_and(|n| n.ready) {
       return Err(LogicError::Shape("num_eval: no numbers"));
     }
-    if self.numeral_value_big(t).is_some() {
+    if self.is_numeral(t) {
       return Ok(self.thy.refl(t)?);
     }
+    self.sums.get(t, || self.num_compute(t))
+  }
+
+  /// `num_eval` of a term that is not a numeral yet.
+  fn num_compute(&self, t: &Term) -> R<Thm> {
     let (h, args) = strip(t);
     let View::Const(name, _) = h.view() else {
       return Err(LogicError::Shape("num_eval: not closed arithmetic"));
@@ -491,7 +507,7 @@ impl Logic {
     if !one && matches!(n.view(), View::Const(c, _) if &**c == "num_zero") {
       return self.num_law("bit0_zero", &[]);
     }
-    let b = self.parse(if one { "num_bit1" } else { "num_bit0" })?;
+    let b = self.konst(if one { "num_bit1" } else { "num_bit0" })?;
     Ok(self.thy.refl(&Term::comb(&b, n)?)?)
   }
 
@@ -506,7 +522,7 @@ impl Logic {
     }
     let step = self.num_law("suc_bit1", &[m])?; // suc (bit1 m) = bit0 (suc m)
     let inner = self.suc_numeral(m)?;
-    let bit0 = self.parse("num_bit0")?;
+    let bit0 = self.konst("num_bit0")?;
     Ok(thy.trans(&step, &self.ap_term(&bit0, &inner)?)?)
   }
 
@@ -525,14 +541,14 @@ impl Logic {
       &[m, n],
     )?;
     let sub = self.add_numerals(m, n)?; // m + n = S
-    let (bit0, bit1) = (self.parse("num_bit0")?, self.parse("num_bit1")?);
+    let (bit0, bit1) = (self.konst("num_bit0")?, self.konst("num_bit1")?);
     let tail = match (a, b) {
       (false, false) => {
         let t = self.ap_term(&bit0, &sub)?;
         return self.trans_bit0(&thy.trans(&law, &t)?);
       },
       (true, true) => {
-        let suc = self.ap_term(&self.parse("num_suc")?, &sub)?; // suc (m + n) = suc S
+        let suc = self.ap_term(&self.konst("num_suc")?, &sub)?; // suc (m + n) = suc S
         let done = thy.trans(&suc, &self.suc_numeral(&rhs(&sub))?)?;
         self.ap_term(&bit0, &done)?
       },
@@ -560,7 +576,7 @@ impl Logic {
     let Some((one, m)) = Self::dest_digit(x) else {
       return self.num_law("mul_0_left", &[y]);
     };
-    let bit0 = self.parse("num_bit0")?;
+    let bit0 = self.konst("num_bit0")?;
     let sub = self.mul_numerals(m, y)?; // m * y = P
     let doubled = self.ap_term(&bit0, &sub)?; // bit0 (m * y) = bit0 P
     if !one {
@@ -569,7 +585,7 @@ impl Logic {
     // bit1 m * y = bit0 (m * y) + y
     let doubled = self.trans_bit0(&doubled)?;
     let law = self.num_law("mul_bit1", &[m, y])?;
-    let add = self.parse("num_add")?;
+    let add = self.konst("num_add")?;
     let step = thy.mk_comb(&self.ap_term(&add, &doubled)?, &thy.refl(y)?)?; // bit0 (m*y) + y = 2P + y
     let sum = self.add_numerals(&rhs(&doubled), y)?;
     Ok(thy.trans(&thy.trans(&law, &step)?, &sum)?)
@@ -608,8 +624,8 @@ impl Logic {
       } else {
         let (lo, swap) = if vx < vy { (&x, false) } else { (&y, true) };
         let k = self.numeral_big(&(if swap { &vx - &vy } else { &vy - &vx } - BigUint::one()))?;
-        let sk = Term::comb(&self.parse("num_suc")?, &k)?;
-        let sum = Term::comb(&Term::comb(&self.parse("num_add")?, lo)?, &sk)?;
+        let sk = Term::comb(&self.konst("num_suc")?, &k)?;
+        let sum = Term::comb(&Term::comb(&self.konst("num_add")?, lo)?, &sk)?;
         let s = self.num_eval(&sum)?; // lo + suc k = hi
         let nw = self.spec(&k, &self.spec(lo, nums.thm("no_wrap"))?)?; // not (lo = lo + suc k)
         let eqc = Term::constant("=", Type::fun(x.ty().clone(), Type::fun(x.ty().clone(), Type::bool())?)?)?;
@@ -628,7 +644,7 @@ impl Logic {
       }
     } else if vx <= vy {
       let d = self.numeral_big(&(&vy - &vx))?;
-      let sum = Term::comb(&Term::comb(&self.parse("num_add")?, &x)?, &d)?;
+      let sum = Term::comb(&Term::comb(&self.konst("num_add")?, &x)?, &d)?;
       let s = self.num_eval(&sum)?; // x + d = y
       let def = self.num_def("num_le")?;
       let u = self.unfold_def(&def, op, &[x.clone(), y.clone()])?; // (x <= y) = some d. y = x + d
@@ -636,8 +652,8 @@ impl Logic {
       self.eqt_intro(&thy.eq_mp(&self.sym(&u)?, &ex)?)?
     } else {
       let k = self.numeral_big(&(&vx - &vy - BigUint::one()))?;
-      let sk = Term::comb(&self.parse("num_suc")?, &k)?;
-      let sum = Term::comb(&Term::comb(&self.parse("num_add")?, &y)?, &sk)?;
+      let sk = Term::comb(&self.konst("num_suc")?, &k)?;
+      let sum = Term::comb(&Term::comb(&self.konst("num_add")?, &y)?, &sk)?;
       let s = self.num_eval(&sum)?; // y + suc k = x
       let lw = self.spec(&k, &self.spec(&y, nums.thm("le_wrap"))?)?; // not ((y + suc k) <= y)
       let to = self.ap_term(&self.konst("not")?, &self.ap_thm(&self.ap_term(op, &s)?, &y)?)?;
@@ -650,7 +666,7 @@ impl Logic {
   /// `eval` on numbers: a numeral is a value; `+`, `*`, `num_suc` and
   /// comparisons compute on evaluated arguments. `None`: not a number construct.
   pub(crate) fn eval_num(&self, t: &Term) -> R<Option<Thm>> {
-    if self.numeral_value_big(t).is_some() {
+    if self.is_numeral(t) {
       return Ok(Some(self.thy.refl(t)?));
     }
     let (h, args) = strip(t);
@@ -698,18 +714,21 @@ impl Logic {
   /// Closed arithmetic and comparisons computed bottom-up. A result too
   /// large for a term (`TooDeep`) is left as it is: it cannot be used.
   fn num_fold(&self, t: &Term) -> R<Thm> {
+    self.or_refl(t, self.num_folded(t)?)
+  }
+
+  /// `num_fold`, or `None` when nothing in `t` computes.
+  fn num_folded(&self, t: &Term) -> R<Option<Thm>> {
     let thy = &self.thy;
-    if self.numeral_value_big(t).is_some() {
-      return Ok(thy.refl(t)?);
+    if self.is_numeral(t) {
+      return Ok(None);
     }
-    let View::Comb(f, x) = t.view() else {
-      return Ok(thy.refl(t)?);
-    };
-    let th = thy.mk_comb(&self.num_fold(f)?, &self.num_fold(x)?)?;
-    let r = rhs(&th);
+    let View::Comb(f, x) = t.view() else { return Ok(None) };
+    let th = self.comb_parts(t, self.num_folded(f)?, self.num_folded(x)?)?;
+    let r = th.as_ref().map_or_else(|| t.clone(), rhs);
     let (h, args) = strip(&r);
     let View::Const(name, _) = h.view() else { return Ok(th) };
-    if !args.iter().all(|a| self.numeral_value_big(a).is_some()) {
+    if !args.iter().all(|a| self.is_numeral(a)) {
       return Ok(th);
     }
     let step = match (&**name, args.len()) {
@@ -718,7 +737,10 @@ impl Logic {
       _ => return Ok(th),
     };
     match too_big(step)? {
-      Some(step) => Ok(thy.trans(&th, &step)?),
+      Some(step) => Ok(Some(match th {
+        Some(th) => thy.trans(&th, &step)?,
+        None => step,
+      })),
       None => Ok(th),
     }
   }
@@ -746,7 +768,7 @@ impl Logic {
   /// Whether `t` is a number a premise may give a value: a word or an
   /// application (`age ann`), not arithmetic or a numeral.
   fn is_unknown(&self, t: &Term) -> bool {
-    if self.numeral_value_big(t).is_some() {
+    if self.is_numeral(t) {
       return false;
     }
     let (h, _) = strip(t);
@@ -823,6 +845,13 @@ impl Logic {
   /// logical search, and the proof is carried back to the originals. The
   /// premises that fixed a value become hypotheses where it was used.
   pub(crate) fn prove_arith(&self, premises: &[Term], goal: &Term) -> R<Option<Thm>> {
+    let question = Question::new(premises, goal);
+    self
+      .number_proofs
+      .get(&question, || self.prove_arith_anew(premises, goal))
+  }
+
+  fn prove_arith_anew(&self, premises: &[Term], goal: &Term) -> R<Option<Thm>> {
     let thy = &self.thy;
     let num = Self::num_ty()?;
     let mut eqs: Vec<Thm> = Vec::new();
@@ -844,7 +873,7 @@ impl Logic {
             continue;
           }
           let c = self.num_conv(&rules, e)?;
-          if self.numeral_value_big(&rhs(&c)).is_none() {
+          if !self.is_numeral(&rhs(&c)) {
             continue;
           }
           let h = if flip { self.sym(th)? } else { th.clone() };
@@ -868,14 +897,7 @@ impl Logic {
     let g2 = rhs(&gconv);
     let mut facts = Vec::new();
     for s in &simplified {
-      if let Some(known) = self.numeric.borrow().facts.get(s) {
-        facts.extend(known.iter().cloned());
-        continue;
-      }
-      let mut own = Vec::new();
-      self.lin_facts(&thy.assume(s)?, &mut own)?;
-      facts.extend(own.iter().cloned());
-      self.numeric.borrow_mut().facts.insert(s.clone(), own);
+      facts.extend(self.assumed_facts(s)?);
     }
     for th in &given {
       self.lin_facts(th, &mut facts)?;

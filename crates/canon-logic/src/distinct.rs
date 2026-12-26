@@ -11,6 +11,7 @@ const MAX_DISTINCT: usize = 26;
 impl Logic {
   /// Define `distinct` for two up to `most` things.
   pub fn add_distinct(&mut self, most: usize) -> R<()> {
+    self.forget();
     for n in 2..=most.min(MAX_DISTINCT) {
       let name = format!("{}{n}", canon_syntax::DISTINCT);
       if self.user_definition(&name).is_some() {
