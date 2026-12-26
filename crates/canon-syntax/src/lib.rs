@@ -20,8 +20,7 @@
 //!   error (it would be captured); the printer never produces it.
 //!
 //! - A decimal literal `2034` is a binary numeral (when the theory has numbers).
-//! - A percentage `5%` or `0.0001%` (any number of decimals, up to 30
-//!   digits) is `percent·` applied to its digits and its decimal places
+//! - A percentage `5%` or `0.0001%` (when its exact ratio fits) is `percent·` applied to its digits and its decimal places
 //!   (when the theory has it).
 //! - A constant listed in `Notation::wrapped` takes its argument in
 //!   parentheses, always: `chance (sick)`.

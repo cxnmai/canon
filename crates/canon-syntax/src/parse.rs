@@ -167,7 +167,7 @@ fn lex(src: &str, nota: &Notation) -> Result<Vec<(Tok, usize)>, ParseError> {
         let pct = crate::Percent::parse(&rest[..len], frac).ok_or_else(|| ParseError {
           pos: i,
           at: i,
-          msg: format!("a percentage has at most {} digits", crate::MAX_PERCENT_DIGITS),
+          msg: "the percentage needs a mantissa or denominator larger than 128 bits".into(),
         })?;
         out.push((Tok::Pct(pct), i));
         i += len + if frac.is_empty() { 1 } else { 2 + frac.len() };

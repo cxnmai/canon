@@ -17,6 +17,7 @@
 
 mod arith;
 mod auto;
+pub mod budget;
 mod chance;
 mod classical;
 mod count;

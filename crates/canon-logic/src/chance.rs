@@ -54,8 +54,6 @@ use std::ops::Range;
 pub const MAX_ATOMS: usize = 12;
 /// The most kinds of case (see `Group`) one group may tell apart.
 pub const MAX_CASES: usize = 32;
-/// The most terms a comparison may expand to.
-const MAX_TERMS: usize = 400;
 const CHANCE: &str = "chance";
 const CHANCE_OF: &str = "chance_of";
 const GIVEN: &str = "given";
@@ -226,14 +224,14 @@ fn normalize(mut p: Poly) -> R<Poly> {
       _ => out.push(m),
     }
   }
-  if out.len() > MAX_TERMS {
+  if out.len() > crate::budget::get().chance_terms {
     return unsupported("this comparison has too many terms");
   }
   Ok(out)
 }
 
 fn poly_mul(a: &Poly, b: &Poly) -> R<Poly> {
-  if a.len().saturating_mul(b.len()) > 4 * MAX_TERMS {
+  if a.len().saturating_mul(b.len()) > crate::budget::get().chance_terms.saturating_mul(4) {
     return unsupported("this comparison has too many terms");
   }
   let merge = |x: &[usize], y: &[usize]| {
@@ -1225,7 +1223,6 @@ impl Logic {
   /// audit certifies whichever fits the rest of the premises. Empty when the
   /// file has no chances or nothing fits.
   pub fn chance_models(&self, holds: &[Term], fails: Option<&Term>) -> R<Vec<Vec<Term>>> {
-    const MAX_WAYS: usize = 8;
     let Some(c) = self.chances() else { return Ok(Vec::new()) };
     let mut base: Vec<Con> = Vec::new();
     let mut stated: Vec<&Term> = holds.iter().collect();
@@ -1250,16 +1247,24 @@ impl Logic {
         (no.len() == 1 && yes.len() == 1).then(|| (no.remove(0), yes.remove(0), y))
       })
       .collect();
-    let ways: Vec<usize> = if open.len() <= 3 {
-      (0..1usize << open.len()).collect()
+    // Traverse complete products lazily. If the product would exceed the
+    // allowance, try the two extremes without shifting by the word size.
+    let combinations = u32::try_from(open.len())
+      .ok()
+      .and_then(|n| 1usize.checked_shl(n));
+    let all = combinations.filter(|&n| n <= crate::budget::get().chance_ways);
+    let extremes = if all.is_some() {
+      // Both extremes are already in the complete enumeration.
+      Vec::new()
     } else {
-      vec![0, (1 << open.len()) - 1]
+      vec![0, usize::MAX]
     };
+    let ways = (0..all.unwrap_or(0)).chain(extremes);
     let mut out = Vec::new();
-    for way in ways.into_iter().take(MAX_WAYS) {
+    for way in ways.take(crate::budget::get().chance_ways) {
       let mut with = base.clone();
       for (i, (no, yes, y)) in open.iter().enumerate() {
-        if way >> i & 1 == 1 {
+        if way == usize::MAX || (way != 0 && way >> i & 1 == 1) {
           with.extend(yes.iter().cloned());
           self.assume_all([y], &mut with);
         } else {
@@ -1377,10 +1382,9 @@ impl Logic {
   /// The constraints that make `t` hold (`pos`) or fail: one list per
   /// alternative. `None` unless `t` is built from comparisons of cell weights.
   fn literal(&self, t: &Term, pos: bool) -> Option<Vec<Vec<Con>>> {
-    const MAX_ALTS: usize = 64;
     // Both must hold: every alternative of one with every alternative of the other.
     let both = |x: Vec<Vec<Con>>, y: Vec<Vec<Con>>| -> Option<Vec<Vec<Con>>> {
-      (x.len() * y.len() <= MAX_ALTS).then(|| {
+      (x.len().checked_mul(y.len())? <= crate::budget::get().chance_alternatives).then(|| {
         x.iter()
           .flat_map(|a| y.iter().map(move |b| a.iter().chain(b).cloned().collect()))
           .collect()
@@ -1607,9 +1611,6 @@ struct Row {
 /// A bound on a variable and whether it is strict.
 type Bound = (Q, bool);
 
-/// The most rows elimination may create before giving up.
-const MAX_ROWS: usize = 4000;
-
 /// Substitute `x_j = e · x + k` into `row` (`a`, `c`).
 fn subst(a: &mut [Q], c: &mut Q, j: usize, e: &[Q], k: Q) -> Option<()> {
   let m = a[j];
@@ -1714,10 +1715,10 @@ fn solve(n: usize, cons: &[Con]) -> Option<Vec<u128>> {
         .saturating_add(rows.len() - pos - neg)
     };
     let mut next = 0;
-    if projected(&rows, free[0]) > MAX_ROWS {
+    if projected(&rows, free[0]) > crate::budget::get().chance_rows {
       rows = compact(rows)?;
       next = (0..free.len()).min_by_key(|&i| projected(&rows, free[i]))?;
-      if projected(&rows, free[next]) > MAX_ROWS {
+      if projected(&rows, free[next]) > crate::budget::get().chance_rows {
         return None;
       }
     }

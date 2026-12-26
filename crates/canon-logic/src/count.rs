@@ -24,9 +24,6 @@ const COUNT: &str = "count";
 /// `k` things and `k * (k - 1) / 2` differences.
 pub const MAX_COUNT: u128 = 12;
 
-/// The most choices of things tried one by one to evaluate a count.
-const MAX_TRIES: u128 = 300;
-
 /// The comparisons: the name in a definition, and whether the count comes
 /// second in the core term (`count > k` is `num_lt k count`).
 const EQ: &str = "eq";
@@ -339,7 +336,7 @@ impl Logic {
     if holds == universal {
       // The picks do not settle it: every choice of things has to be tried.
       let tries = (all.len() as u128).saturating_pow(u32::try_from(picks.len()).unwrap_or(u32::MAX));
-      if tries > MAX_TRIES {
+      if tries > crate::budget::get().count_tries {
         return Err(LogicError::Unsupported("too many things to count one by one".into()));
       }
       return self.eval(t);

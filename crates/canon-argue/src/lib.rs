@@ -20,7 +20,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
 /// Prover calls allowed per target when enumerating arguments.
-pub const MAX_ARGUMENT_CALLS: usize = 32;
+pub const MAX_ARGUMENT_CALLS: usize = canon_logic::budget::Budgets::DEFAULT.argument_calls;
 
 /// Prefix of the assumption atom of an item.
 pub const ATOM_PREFIX: &str = "ok·";
@@ -185,7 +185,7 @@ struct Node {
 
 /// Minimal-in-`S` arguments for `goal`: Reiter's hitting-set tree over the
 /// `ok` atoms, `strict` always included. Complete relative to the prover
-/// within `MAX_ARGUMENT_CALLS` calls (`truncated` is set if that stops it).
+/// within the configured call budget (`truncated` is set if that stops it).
 ///
 /// With `attacked: Some(a)` the goal is `not a` for an assumption atom `a`,
 /// proved by assuming `a` and deriving a contradiction: whatever `a` states
@@ -210,7 +210,7 @@ fn arguments_for(
     let support = match found.iter().find(|(s, _)| s.is_disjoint(&removed)) {
       Some((s, _)) => s.clone(),
       None => {
-        if calls == MAX_ARGUMENT_CALLS {
+        if calls == canon_logic::budget::get().argument_calls {
           *truncated = true;
           break;
         }

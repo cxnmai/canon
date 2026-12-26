@@ -39,7 +39,7 @@ pub struct Bridge {
 }
 
 /// Candidate assumptions tried, at most.
-pub const MAX_CANDIDATES: usize = 400;
+pub const MAX_CANDIDATES: usize = canon_logic::budget::Budgets::DEFAULT.bridge_candidates;
 
 /// Up to `max` certified bridges for `goal`, best first. A hidden assumption
 /// should complete the stated argument, not replace it, so bridges whose
@@ -255,8 +255,8 @@ fn candidates(l: &Logic, terms: &[&Term]) -> R<(Vec<Term>, Vec<Term>)> {
       facts.push(pc);
     }
   }
-  rules.truncate(MAX_CANDIDATES);
-  facts.truncate(MAX_CANDIDATES);
+  rules.truncate(canon_logic::budget::get().bridge_candidates);
+  facts.truncate(canon_logic::budget::get().bridge_candidates);
   Ok((rules, facts))
 }
 

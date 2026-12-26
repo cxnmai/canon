@@ -8,12 +8,6 @@ use canon_logic::Logic;
 use canon_syntax::PERCENT;
 use std::collections::BTreeSet;
 
-/// The most numbers and chances a bound is looked for.
-const MAX_SUBJECTS: usize = 8;
-
-/// The most bounds listed.
-const MAX_BOUNDS: usize = 3;
-
 type R<T> = Result<T, String>;
 
 fn e<E: std::fmt::Debug>(x: E) -> String {
@@ -146,7 +140,7 @@ pub fn bounds(l: &mut Logic, stated: &[Term], written: &[Term], claim: &Term, ma
       .cloned()
       .map(Subject::Chance),
   );
-  subjects.truncate(MAX_SUBJECTS);
+  subjects.truncate(canon_logic::budget::get().bound_subjects);
   let mut out = Vec::new();
   for s in &subjects {
     for up in [true, false] {
@@ -186,7 +180,7 @@ pub fn bounds(l: &mut Logic, stated: &[Term], written: &[Term], claim: &Term, ma
       all.push(b.clone());
       if matches!(consistency(l, &all, max_domain).map_err(e)?, Outcome::Model(_)) {
         out.push(b);
-        if out.len() == MAX_BOUNDS {
+        if out.len() == canon_logic::budget::get().bounds {
           return Ok(out);
         }
       }

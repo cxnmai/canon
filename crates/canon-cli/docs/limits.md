@@ -5,6 +5,46 @@ meet it, and what to do instead. A limit that gives an error stops the file
 from loading; one that gives `unknown` leaves the goal open, and never
 claims more than Canon found.
 
+## Choosing search budgets
+
+Run `canon budgets` to list the effective values. Put each override before
+the command. They apply only to this invocation. For example,
+
+```sh
+canon --budget readings=32 check file.cn
+canon --budget linear_rows=6000 --budget linear_combinations=120000 check file.cn
+canon --budget support_calls=unlimited check --proof file.cn
+```
+
+Positive integers work for every setting. For work on a finite collection,
+`unlimited` uses the largest representable counter. Search ranges, recursion
+and rewrite fuel still need positive integers. Run the same flags with
+`budgets` to record the policy used for a result. Larger values can cost
+exponential time or exhaust memory. Try one change at a time.
+
+- `readings` controls the full product of alternatives for a goal or a
+  premises-only check. Canon reports an error when the product exceeds it.
+- `domain` and `wider_domain` control model sizes. Counts can require a
+  larger initial domain. `ground_vars` and `wider_vars` budget SAT variables.
+  `number_tries` controls sampled assignments per size. `binder_top` sets
+  the largest value tried for quantified numbers, subject to the input.
+- `number_steps` and `number_branch_steps` control numerical proof depth.
+  `number_candidates`, `small_numbers` and `number_facts` control the
+  candidate pool. `multiply_cost` budgets digit operations.
+- `proof_instances`, `quantifier_lemmas`, `equality_lemmas`, `sequents`,
+  `choice_depth`, `rewrite_fuel` and the `tableau_` settings control proof
+  search. `linear_` settings control arithmetic elimination and cuts.
+- `rule_instances` affects whether a rule is weighed per instance. This
+  can change defeasible conclusions. `explicit_instances` budgets rules
+  with named exceptions. `argument_calls` and `support_calls` budget
+  alternative arguments and proof supports.
+- `chance_terms`, `chance_rows`, `chance_alternatives` and `chance_ways`
+  control probability expansion and model search. Percentage literals
+  require a representable integer mantissa and power-of-ten denominator.
+
+Changing a budget never supplies a missing proof. Unsuccessful model search
+can leave consistency unknown even with all samples tried.
+
 ## What you cannot say
 
 ### Chances inside `every` and `some`
@@ -305,10 +345,10 @@ There is also a limit of 32 distinguishable cases in a group. Even within
 those limits, the search for a distribution can run out of space while
 combining inequalities. Failure to find a distribution is inconclusive.
 
-### Readings: at most 16 combinations
+### Readings: 16 combinations by default
 
 A goal is checked under every combination of readings of the premises above
-it. More than 16 combinations is an error that asks you to pick readings on
+it. By default more than 16 combinations is an error that asks you to pick readings on
 the goal: `qstn Q [A0, A1, A2]: ...` (`canon docs readings`).
 
 ### Rules reach only the things the file speaks of
@@ -340,11 +380,11 @@ instances.cn: all expectations met.
 
 Name the thing the premise is about, or say that there is one (`some p.
 bird p and not penguin p`). The same goes for a rule that other statements
-contradict for some thing. Such a rule is weighed for at most 64 things (or
+contradict for some thing. By default such a rule is weighed for at most 64 things (or
 pairs of things); with more, it is weighed as a whole, and one
 counterexample defeats it for all.
 An exception that names a variable needs separate instances. If more
-than 1024 would be needed for one rule, Canon reports an error.
+than the default 1024 would be needed for one rule, Canon reports an error.
 
 ### Confidence and weighed goals
 

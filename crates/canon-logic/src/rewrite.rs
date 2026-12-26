@@ -18,9 +18,6 @@ pub struct Rule {
   ordered: bool,
 }
 
-/// Rewrite steps allowed per call: a non-terminating rule set fails cleanly.
-const FUEL: usize = 100_000;
-
 /// A total order on terms, used by ordered rules.
 pub fn term_cmp(a: &Term, b: &Term) -> Ordering {
   let rank = |t: &Term| match t.view() {
@@ -66,7 +63,7 @@ impl Logic {
 
   /// `⊢ t = t'`, `t'` the normal form of `t` under `rules`.
   pub fn rewrite(&self, rules: &[Rule], t: &Term) -> R<Thm> {
-    let mut fuel = FUEL;
+    let mut fuel = crate::budget::get().rewrite_fuel;
     self.or_refl(t, self.rw(rules, t, &mut fuel)?)
   }
 

@@ -32,14 +32,11 @@ pub fn contradiction(l: &Logic, premises: &[Premise]) -> Result<Option<Vec<Strin
   ))
 }
 
-/// The most premises a proof may use for `trimmed` to look for one too many.
-const MAX_TRIMMED: usize = 12;
-
 /// A proof of the same from fewer premises, when one that `th` rests on can
 /// be left out: the prover uses what it finds first, not the least it needs.
 pub fn trimmed(l: &Logic, mut th: Thm) -> Result<Thm, String> {
   let mut hyps: Vec<Term> = th.hyps().to_vec();
-  if hyps.len() > MAX_TRIMMED {
+  if hyps.len() > canon_logic::budget::get().lint_trim {
     return Ok(th);
   }
   let mut i = 0;
@@ -140,7 +137,7 @@ fn contradictions(f: &mut Loaded, out: &mut Vec<String>) -> Result<(), String> {
   let Some(choices) = f.all_choices() else {
     out.push(format!(
       "The premises can be read in more than {} combinations of readings; Canon did not look for contradictions among them.",
-      crate::load::MAX_COMBINATIONS
+      canon_logic::budget::get().readings
     ));
     return Ok(());
   };

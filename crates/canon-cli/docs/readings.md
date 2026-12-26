@@ -120,7 +120,7 @@ A name that belongs to no premise is an error.
 
 ## The cap
 
-A goal is checked under at most 16 combinations. Five labels with two
+By default a goal is checked under at most 16 combinations. Use `canon --budget readings=32 check FILE` to check 32. Five labels with two
 readings each make 32, so Canon refuses and asks you to pick:
 
 ```cn fragment

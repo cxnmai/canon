@@ -55,15 +55,9 @@ use check::Flags;
 use std::process::ExitCode;
 use style::{Paint, Style};
 
-/// Missing-premise suggestions shown for a claim that does not follow.
-const MAX_BRIDGES: usize = 3;
-
-/// Largest model searched, in elements per sort, unless the file counts further.
-const MAX_DOMAIN: usize = 3;
-
 /// The largest model to search for a file: enough things for what it counts.
 fn max_domain(l: &canon_logic::Logic) -> usize {
-  MAX_DOMAIN.max(l.counted_things())
+  canon_logic::budget::get().domain.max(l.counted_things())
 }
 
 /// A command run on one file.
@@ -201,6 +195,25 @@ fn finding(style: Style, w: &str) -> String {
 
 fn main() -> ExitCode {
   let args: Vec<String> = std::env::args().skip(1).collect();
+  let mut policy = canon_logic::budget::Budgets::default();
+  let mut args = args.as_slice();
+  while let [flag, rest @ ..] = args
+    && flag == "--budget"
+  {
+    let Some((setting, tail)) = rest.split_first() else {
+      eprintln!("canon: expected NAME=VALUE after --budget");
+      return ExitCode::from(2);
+    };
+    if let Err(e) = policy.set(setting) {
+      eprintln!("canon: {e}");
+      return ExitCode::from(2);
+    }
+    args = tail;
+  }
+  if let Err(e) = canon_logic::budget::install(policy) {
+    eprintln!("canon: {e}");
+    return ExitCode::from(2);
+  }
   let Some((cmd, rest)) = args.split_first() else {
     eprint!("{}", help::USAGE);
     return ExitCode::from(2);
@@ -208,6 +221,13 @@ fn main() -> ExitCode {
   match cmd.as_str() {
     "-h" | "--help" => help::show(None),
     "help" => help::show(rest.first().map(String::as_str)),
+    "budgets" if rest.is_empty() => {
+      for (name, value) in canon_logic::budget::get().settings() {
+        println!("{name}={value}");
+      }
+      ExitCode::SUCCESS
+    },
+    "budgets" => help::show(Some("budgets")),
     "docs" => docs::main(rest),
     "read" | "lint" | "check" => file_command(cmd, rest),
     "diff" => diff_command(rest),
