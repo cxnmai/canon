@@ -35,7 +35,7 @@ mod tableau;
 use canon_kernel::{KernelError, Term, Theory, Thm, Type, TypeKind, View};
 use canon_syntax::{Assoc, Notation, ParseError, parse_term, parse_term_with, print_term, print_term_plain};
 pub use chance::{Chances, RANDOM};
-pub use count::{MAX_COUNT, Side};
+pub use count::Side;
 pub use deontic::Deontic;
 pub use finite::EnumType;
 pub use num::Nums;

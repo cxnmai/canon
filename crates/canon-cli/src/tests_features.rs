@@ -561,3 +561,28 @@ fn combined_output_includes_the_plain_report_even_on_failure() {
     .replace('\n', "\\n");
   assert_eq!(combined.stdout, format!("{expected},\n  \"report\": \"{escaped}\"\n}}\n"));
 }
+
+#[test]
+fn cardinality_is_limited_by_expansion_work() {
+  for op in ["=", ">", "<", ">=", "<="] {
+    assert!(load(&format!("{PEOPLE}prem N: count x. (votes x) {op} 13\n")).is_ok());
+  }
+  assert!(load(&format!("{PEOPLE}prem N: count x. (votes x) >= 20\n")).is_ok());
+  let huge = format!("{PEOPLE}prem N: count x. (votes x) > {}\n", u128::MAX);
+  assert!(error(&huge).contains("expansion"));
+}
+
+#[test]
+fn distinct_prepares_only_needed_arities() {
+  let names: Vec<_> = (0..40).map(|i| format!("x{i}")).collect();
+  let mut src: String = names
+    .iter()
+    .map(|n| format!("'person {n}: {n}\n"))
+    .collect();
+  src += "'person -> 'person parent: parent of\n";
+  src += &format!("prem All: distinct {}\n", names.join(" "));
+  src += "prem Part: distinct (parent x0) x1 x2 and distinct x1 x2\n";
+  if let Err(e) = load(&src) {
+    panic!("{e}");
+  }
+}

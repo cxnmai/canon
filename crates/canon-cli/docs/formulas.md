@@ -128,7 +128,12 @@ Someone  proved  There is a judge that does not dissent.
 example.cn: all expectations met.
 ```
 
-The number may be at most 12. A count is not a number word: it cannot be
+Counts and `distinct` generate definitions. Listing different witnesses takes
+one comparison per pair. A cover can use just one test per witness.
+`CANON_EXPANSION_TERMS` sets the estimated work budget per definition
+(default 2048). Kernel depth and proof search still limit large inputs.
+
+A count is not a number word. It cannot be
 added, or compared with another count or with a `num`. `canon docs limits`
 says which arguments about counts are too hard for the search.
 

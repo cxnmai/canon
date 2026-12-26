@@ -20,9 +20,35 @@ use canon_kernel::{Term, Thm, Type, View};
 
 const COUNT: &str = "count";
 
-/// The largest number a count is compared with: a count of at least `k` needs
-/// `k` things and `k * (k - 1) / 2` differences.
-pub const MAX_COUNT: u128 = 12;
+/// Charge generated clauses before allocating. A cover is linear while
+/// naming mutually different witnesses requires every unordered pair.
+pub(crate) fn check_expansion(kind: &str, n: u128, pairs: bool) -> R<()> {
+  let mut work = n;
+  if pairs {
+    work = work.saturating_add(n.saturating_mul(n.saturating_sub(1)) / 2);
+  }
+  let budget = match std::env::var("CANON_EXPANSION_TERMS") {
+    Ok(s) => s
+      .parse::<usize>()
+      .map_err(|_| LogicError::Unsupported("CANON_EXPANSION_TERMS must be a nonnegative integer".into()))?,
+    Err(_) => 2048,
+  };
+  if work > budget as u128 || n >= u128::from(canon_kernel::MAX_DEPTH) {
+    return Err(LogicError::Unsupported(format!(
+      "{kind} expansion exceeds the generated term budget ({budget}, CANON_EXPANSION_TERMS) or kernel depth"
+    )));
+  }
+  Ok(())
+}
+
+/// Keep generated conjunctions and disjunctions shallow.
+pub(crate) fn join(xs: &[String], op: &str) -> String {
+  if xs.len() <= 1 {
+    return xs.join(op);
+  }
+  let (a, b) = xs.split_at(xs.len() / 2);
+  format!("({}{}{})", join(a, op), op, join(b, op))
+}
 
 /// The most choices of things tried one by one to evaluate a count.
 const MAX_TRIES: u128 = 300;
@@ -119,7 +145,7 @@ fn at_least(k: u128, side: Side) -> String {
       parts.push(format!("not ({x} = {y})"));
     }
   }
-  format!("(some {} : 'a. {})", names.join(" "), parts.join(" and "))
+  format!("(some {} : 'a. {})", names.join(" "), join(&parts, " and "))
 }
 
 /// "Some `k` things are all that have the property `p`."
@@ -129,7 +155,7 @@ fn covered(k: u128) -> String {
   }
   let names: Vec<String> = (1..=k).map(|i| format!("y{i}")).collect();
   let same: Vec<String> = names.iter().map(|y| format!("x = {y}")).collect();
-  format!("(some {} : 'a. every x : 'a. p x => {})", names.join(" "), same.join(" or "))
+  format!("(some {} : 'a. every x : 'a. p x => {})", names.join(" "), join(&same, " or "))
 }
 
 /// "At most `k` things have the property `p`": of any `k + 1` that do, two
@@ -146,8 +172,8 @@ fn at_most(k: u128, side: Side) -> String {
       same.push(format!("{x} = {y}"));
     }
   }
-  let rest = if same.is_empty() { "F".into() } else { same.join(" or ") };
-  format!("(every {} : 'a. {} => {rest})", names.join(" "), have.join(" and "))
+  let rest = if same.is_empty() { "F".into() } else { join(&same, " or ") };
+  format!("(every {} : 'a. {} => {rest})", names.join(" "), join(&have, " and "))
 }
 
 impl Logic {
@@ -176,14 +202,14 @@ impl Logic {
       return Ok(t.clone());
     }
     if let Some((op, p, k)) = claim(t) {
-      if k > MAX_COUNT {
-        return Err(LogicError::Unsupported(format!(
-          "a count is compared with a number up to {MAX_COUNT}, not {k}"
-        )));
-      }
       let p = self.count(p, Side::Both)?;
       let name = format!("count·{op}·{k}·{}", side.tag());
       if self.user_definition(&name).is_none() {
+        let upper = matches!(op, EQ | LE | LT);
+        let lower = matches!(op, EQ | GE | GT);
+        let n = if matches!(op, EQ | LE | GT) { k.saturating_add(1) } else { k };
+        let pairs = (upper && side != Side::Assumed) || (lower && side != Side::Denied);
+        check_expansion("count", n, pairs)?;
         let body = match op {
           EQ => format!("{} and {}", at_least(k, side), at_most(k, side)),
           LE => at_most(k, side),

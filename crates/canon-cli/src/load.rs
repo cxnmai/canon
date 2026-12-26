@@ -985,15 +985,6 @@ fn mentions_chances(text: &str) -> bool {
   text.contains('%') || tokens(text).any(|w| w == "chance" || w == "given")
 }
 
-/// The most things a formula may say are `distinct` at once; 0 if it does not.
-fn differing(text: &str) -> usize {
-  let words: Vec<&str> = tokens(text).filter(|w| !w.is_empty()).collect();
-  match words.iter().position(|w| *w == "distinct") {
-    Some(i) => (words.len() - i - 1).max(2),
-    None => 0,
-  }
-}
-
 /// Whether a formula counts: `count x. (…)`.
 fn mentions_counts(text: &str) -> bool {
   tokens(text).any(|w| w == "count")
@@ -1769,13 +1760,14 @@ pub fn load_in(src: &str, dir: &Path, open: &[PathBuf]) -> Result<Loaded, String
   if counting {
     l.add_counts().map_err(|e| format!("count: {e:?}"))?;
   }
-  let several = stmts
+  let arities: std::collections::BTreeSet<_> = stmts
     .iter()
-    .map(|(n, s)| differing(formula_text(s, *n)))
-    .max()
-    .unwrap_or(0);
-  if several > 0 {
-    l.add_distinct(several)
+    .map(|(n, s)| formula_text(s, *n))
+    .filter(|text| text.contains("distinct"))
+    .flat_map(|text| canon_syntax::distinct_arities(text, &l.nota))
+    .collect();
+  for n in arities {
+    l.add_distinct_arity(n)
       .map_err(|e| format!("distinct: {e:?}"))?;
   }
   for (n, stmt) in stmts {
