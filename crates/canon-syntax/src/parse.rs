@@ -811,7 +811,7 @@ impl<'a> Parser<'a> {
       }
       let c = format!("{}{}", crate::DISTINCT, args.len());
       if self.thy.const_type(&c).is_none() {
-        return self.err("`distinct` takes at most 26 things");
+        return self.err(format!("missing `distinct` definition for {} arguments", args.len()));
       }
       return self.apply_notation(&c, &args);
     }
@@ -981,6 +981,35 @@ impl<'a> Parser<'a> {
       _ => self.err("expected a term"),
     }
   }
+}
+
+/// Candidate arities for distinct notation, before its definitions exist.
+/// Parenthesized applications each occupy a single argument slot.
+pub fn distinct_arities(src: &str, nota: &Notation) -> Vec<usize> {
+  let Ok(ts) = lex(src, nota) else { return Vec::new() };
+  let mut out = Vec::new();
+  for (i, (token, _)) in ts.iter().enumerate() {
+    if !matches!(token, Tok::Ident(s) if s == "distinct") {
+      continue;
+    }
+    let (mut depth, mut n) = (0, 0);
+    for (t, _) in &ts[i + 1..] {
+      match t {
+        Tok::Sym(s) if s == "(" => {
+          if depth == 0 {
+            n += 1;
+          }
+          depth += 1;
+        },
+        Tok::Sym(s) if s == ")" && depth > 0 => depth -= 1,
+        _ if depth > 0 => {},
+        Tok::Ident(_) | Tok::Num(_) => n += 1,
+        _ => break,
+      }
+    }
+    out.push(n.max(2));
+  }
+  out
 }
 
 fn parser<'a>(src: &str, thy: &'a Theory, nota: &'a Notation, frees: &'a [(String, Type)]) -> R<Parser<'a>> {

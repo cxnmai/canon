@@ -5,14 +5,23 @@
 use crate::{Logic, R};
 use canon_kernel::{Term, View};
 
-/// The most things one `distinct` takes.
-const MAX_DISTINCT: usize = 26;
-
 impl Logic {
-  /// Define `distinct` for two up to `most` things.
+  /// Define all arities for callers that do not know which ones occur.
   pub fn add_distinct(&mut self, most: usize) -> R<()> {
+    for n in 2..=most {
+      self.add_distinct_arity(n)?;
+    }
+    Ok(())
+  }
+
+  /// The parser uses the binary definition to recognize the notation.
+  pub fn add_distinct_arity(&mut self, arity: usize) -> R<()> {
     self.forget();
-    for n in 2..=most.min(MAX_DISTINCT) {
+    for n in [2, arity] {
+      if n < 2 {
+        continue;
+      }
+      crate::count::check_expansion("distinct", n as u128, true)?;
       let name = format!("{}{n}", canon_syntax::DISTINCT);
       if self.user_definition(&name).is_some() {
         continue;
@@ -25,7 +34,7 @@ impl Logic {
         }
       }
       let gaps: Vec<String> = xs.iter().map(|x| format!("\\{x} : 'a. ")).collect();
-      let rhs = self.parse(&format!("{}{}", gaps.concat(), parts.join(" and ")))?;
+      let rhs = self.parse(&format!("{}{}", gaps.concat(), crate::count::join(&parts, " and ")))?;
       self.define(&name, &rhs)?;
     }
     Ok(())
