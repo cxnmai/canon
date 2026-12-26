@@ -118,7 +118,10 @@ impl Searched {
       s += &format!(" with up to {} thing(s)", self.up_to);
     }
     if let Some(d) = self.capped_at {
-      s += &format!("; the search stopped at {d}: grounding the problem there needs more than {MAX_GROUND_VARS} propositional variables");
+      s += &format!(
+        "; the search stopped at {d}: grounding the problem there needs more than {} propositional variables",
+        canon_logic::budget::get().ground_vars
+      );
     }
     if self.numbers_sampled {
       s += "; numbers were only tried at some values, not all";
@@ -170,9 +173,6 @@ pub fn countermodel(l: &mut Logic, premises: &[Term], conclusion: &Term, max_dom
   find(l, premises, Some(conclusion), max_domain)
 }
 
-/// The most ground variables (see `MAX_GROUND_VARS`) for a situation past the usual size.
-const MAX_WIDER_VARS: u64 = 3000;
-
 /// `countermodel`, and when a problem has few enough words, on past `most`
 /// things to `further`.
 pub fn countermodel_wider(l: &mut Logic, premises: &[Term], conclusion: &Term, most: usize, further: usize) -> R<Outcome> {
@@ -180,10 +180,10 @@ pub fn countermodel_wider(l: &mut Logic, premises: &[Term], conclusion: &Term, m
   let Outcome::NoModel(s) = &first else {
     return Ok(first);
   };
-  if s.up_to < most || s.capped_at.is_some() || s.cannot_search.is_some() || s.numbers_sampled || l.nums().is_some() {
+  if most >= further || s.up_to < most || s.capped_at.is_some() || s.cannot_search.is_some() || s.numbers_sampled || l.nums().is_some() {
     return Ok(first);
   }
-  let mut out = search_from(l, premises, Some(conclusion), most + 1, further, MAX_WIDER_VARS)?;
+  let mut out = search_from(l, premises, Some(conclusion), most + 1, further, canon_logic::budget::get().wider_vars)?;
   if let Outcome::NoModel(s) = &mut out {
     // Running out of room past the usual size is no news.
     s.up_to = s.up_to.max(most);
@@ -212,7 +212,7 @@ pub fn necessity(l: &mut Logic, premises: &[Term], conclusion: &Term, max_domain
 }
 
 fn find(l: &mut Logic, holds: &[Term], fails: Option<&Term>, max_domain: usize) -> R<Outcome> {
-  find_within(l, holds, fails, max_domain, MAX_GROUND_VARS)
+  find_within(l, holds, fails, max_domain, canon_logic::budget::get().ground_vars)
 }
 
 fn find_within(l: &mut Logic, holds: &[Term], fails: Option<&Term>, max_domain: usize, budget: u64) -> R<Outcome> {
@@ -244,7 +244,7 @@ fn search_from(l: &mut Logic, holds: &[Term], fails: Option<&Term>, least: usize
     t.tyvars(&mut sorts);
   }
   let sorts: Vec<String> = sorts.iter().map(|s| s.to_string()).collect();
-  let levels: Vec<usize> = if sorts.is_empty() { vec![0] } else { (least..=max_domain).collect() };
+  let levels = if sorts.is_empty() { 0..=0 } else { least..=max_domain };
   let mut searched = Searched {
     up_to: 0,
     capped_at: None,
@@ -259,7 +259,13 @@ fn search_from(l: &mut Logic, holds: &[Term], fails: Option<&Term>, least: usize
       largest_written = largest_written.max(largest(l, l.expand(t)?.concl()));
     }
   }
-  let top = if ranging { largest_written.saturating_add(2).min(MAX_TOP) } else { 0 };
+  let top = if ranging {
+    largest_written
+      .saturating_add(2)
+      .min(canon_logic::budget::get().binder_top)
+  } else {
+    0
+  };
   for d in levels {
     let mut capped = false;
     for sizes in size_vectors(sorts.len(), d) {
@@ -288,9 +294,6 @@ fn search_from(l: &mut Logic, holds: &[Term], fails: Option<&Term>, least: usize
   }
   Ok(Outcome::NoModel(searched))
 }
-
-/// The largest number a binder of numbers is ever tried at.
-const MAX_TOP: u128 = 60;
 
 /// The largest number written in `t`.
 fn largest(l: &Logic, t: &Term) -> u128 {
@@ -387,9 +390,6 @@ enum Search {
   /// The problem is outside what the search handles, for this reason.
   Unsupported(String),
 }
-
-/// Most assignments of values to free number words tried per combination of sizes.
-const MAX_NUMBER_TRIES: usize = 4096;
 
 struct Model<'a> {
   l: &'a Logic,
@@ -1079,7 +1079,7 @@ impl Model<'_> {
     slots.extend(std::iter::repeat_n(near.clone(), leaves));
     let lens: Vec<usize> = slots.iter().map(Vec::len).collect();
     let mut unsupported = None;
-    'tries: for pick in ranked(&lens, MAX_NUMBER_TRIES) {
+    'tries: for pick in ranked(&lens, canon_logic::budget::get().number_tries) {
       // One assignment of values to the free number words and function
       // tables, then each fixed word from its equation.
       let mut preset: Vec<(Term, Sym)> = Vec::new();
@@ -1791,7 +1791,7 @@ pub fn report(l: &mut Logic, th: &Thm, premises: &[Premise], max_domain: usize) 
     },
     consistency,
     roles,
-    supports: supports(l, premises, th.concl(), MAX_SUPPORT_CALLS)?,
+    supports: supports(l, premises, th.concl(), canon_logic::budget::get().support_calls)?,
   })
 }
 
@@ -2047,7 +2047,7 @@ mod tests {
     // With the real budget the countermodel is found; with a small one the
     // search stops at the first size that does not fit and says so.
     assert!(matches!(
-      find_within(&mut l, &p, Some(&claim), 3, MAX_GROUND_VARS).unwrap(),
+      find_within(&mut l, &p, Some(&claim), 3, canon_logic::budget::get().ground_vars).unwrap(),
       Outcome::Model(_)
     ));
     let capped = find_within(&mut l, &p, Some(&claim), 3, 60).unwrap();

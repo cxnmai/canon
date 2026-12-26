@@ -26,24 +26,6 @@ use crate::{Logic, LogicError, R};
 use canon_kernel::{Term, Thm, Type, View};
 use std::rc::Rc;
 
-/// Rounds of instantiation: each uses the things the ones before introduced.
-const ROUNDS: usize = 4;
-/// Quantifier lemmas per problem.
-const MAX_LEMMAS: usize = 700;
-/// Witnesses named per problem.
-const MAX_WITNESSES: usize = 24;
-/// Equality lemmas per round.
-const MAX_EQUALITIES: usize = 300;
-/// The same in a file that counts, where which things are the same is most of
-/// the problem.
-const MAX_EQUALITIES_COUNTING: usize = 4000;
-/// Number comparisons among which pairs that exclude each other are looked for.
-const MAX_PAIRED: usize = 40;
-/// Number comparisons among which triples that do are looked for too.
-const MAX_COMPARISONS: usize = 12;
-/// Case splits a kernel refutation may take.
-const MAX_SPLITS: usize = 20_000;
-
 /// What the refutation may use, with what its kernel proof needs.
 enum Source {
   Premise(usize),
@@ -103,7 +85,7 @@ impl Logic {
     let mut laws = Laws::default();
     // Per universal use: how many of `ground` it is instantiated at already.
     let mut used: Vec<(Term, bool, usize)> = Vec::new();
-    for _ in 0..ROUNDS {
+    for _ in 0..crate::budget::get().tableau_rounds {
       let before = entries.len();
       // Existence claims first, until no new one appears.
       let mut at = 0;
@@ -116,7 +98,7 @@ impl Logic {
         let lam = lam.clone();
         let View::Abs(hint, ty) = lam.view() else { unreachable!() };
         if universal != holds {
-          if witnesses == MAX_WITNESSES
+          if witnesses == crate::budget::get().tableau_witnesses
             || entries
               .iter()
               .any(|e| matches!(&e.source, Source::Witness { quantified, .. } if *quantified == q))
@@ -165,7 +147,7 @@ impl Logic {
         };
         let from = std::mem::replace(&mut used[slot].2, ground.len());
         for w in ground[from..].iter().filter(|w| w.ty() == ty) {
-          if lemmas == MAX_LEMMAS {
+          if lemmas == crate::budget::get().tableau_lemmas {
             break;
           }
           lemmas += 1;
@@ -249,9 +231,9 @@ impl Logic {
       atoms.0
     };
     let limit = if self.counted_things() > 0 {
-      MAX_EQUALITIES_COUNTING
+      crate::budget::get().counting_equalities
     } else {
-      MAX_EQUALITIES
+      crate::budget::get().tableau_equalities
     };
     let known = |entries: &[Entry]| {
       entries
@@ -331,7 +313,7 @@ impl Logic {
     }
     let n = literals.len();
     let mut pairs = std::collections::BTreeSet::new();
-    if n <= 2 * MAX_PAIRED {
+    if n <= crate::budget::get().paired_terms.saturating_mul(2) {
       for x in 0..n {
         for y in x + 1..n {
           let ((i, a), (j, b)) = (&literals[x], &literals[y]);
@@ -342,7 +324,7 @@ impl Logic {
         }
       }
     }
-    if n <= 2 * MAX_COMPARISONS {
+    if n <= crate::budget::get().comparison_terms.saturating_mul(2) {
       let apart = |x: usize, y: usize| literals[x].0 != literals[y].0 && !pairs.contains(&(x, y));
       for x in 0..n {
         for y in (x + 1..n).filter(|&y| apart(x, y)) {
@@ -485,9 +467,9 @@ impl Logic {
   }
 
   /// `Γ ⊢ F` from theorems that contradict each other propositionally;
-  /// `None` if they do not, or if it takes more than `MAX_SPLITS` case splits.
+  /// `None` if they do not, or if it takes more than the configured case splits.
   pub(crate) fn contradiction(&self, ths: Vec<Thm>) -> R<Option<Thm>> {
-    self.refute_all(ths, Known::default(), &mut { MAX_SPLITS })
+    self.refute_all(ths, Known::default(), &mut { crate::budget::get().tableau_splits })
   }
 
   /// `contradiction` given what is `known`, by case splits with unit propagation; `None` when `splits` runs out (or

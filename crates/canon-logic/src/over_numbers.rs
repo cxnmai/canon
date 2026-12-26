@@ -9,19 +9,6 @@ use crate::{Logic, LogicError, R};
 use canon_kernel::{Term, Thm, Type, View};
 use std::collections::BTreeSet;
 
-/// The most numbers tried for one binder.
-const MAX_TRIED: usize = 40;
-
-/// The most instances of the premises used at once.
-const MAX_USED: usize = 160;
-
-/// How deep a goal is taken apart.
-pub(crate) const MAX_STEPS: usize = 6;
-
-/// Every small number is worth a try up to here, when the problem's own
-/// numbers reach it.
-const SMALL: u128 = 12;
-
 impl Logic {
   /// Whether `t`, its definitions unfolded, says something of every or some
   /// number.
@@ -165,9 +152,12 @@ impl Logic {
       let idle = !vs
         .iter()
         .any(|(n, _)| matches!(v.view(), View::Free(k, _) if k == n));
-      for w in tried.iter().take(if idle { 1 } else { MAX_TRIED }) {
+      for w in tried
+        .iter()
+        .take(if idle { 1 } else { crate::budget::get().number_candidates })
+      {
         let there = self.instance(&lam, w)?;
-        if let Some(th) = self.prove_over_numbers(premises, &there, steps.min(2) - 1)? {
+        if let Some(th) = self.prove_over_numbers(premises, &there, steps.min(crate::budget::get().number_branch_steps) - 1)? {
           return Ok(Some(self.exists(goal, w, &th)?));
         }
       }
@@ -222,10 +212,10 @@ impl Logic {
         add(sum);
       }
     }
-    for v in 0..=most.min(SMALL) {
+    for v in 0..=most.min(crate::budget::get().small_numbers) {
       add(self.numeral(v)?);
     }
-    out.truncate(MAX_TRIED);
+    out.truncate(crate::budget::get().number_candidates);
     Ok(out)
   }
 
@@ -261,7 +251,7 @@ impl Logic {
   /// problem's words where another kind of thing is bound.
   fn at_numbers(&self, th: &Thm, numbers: &[Term], avoid: &[&Term], out: &mut Vec<(Term, Thm)>) -> R<()> {
     let t = th.concl().clone();
-    if !self.ranges(&t) || out.len() >= MAX_USED {
+    if !self.ranges(&t) || out.len() >= crate::budget::get().number_facts {
       return Ok(());
     }
     if let Some(ty) = self.forall_type(&t) {
@@ -278,7 +268,7 @@ impl Logic {
           .collect::<Result<_, _>>()?
       };
       for w in words {
-        if out.len() >= MAX_USED {
+        if out.len() >= crate::budget::get().number_facts {
           break;
         }
         let at = self.spec(&w, th)?;
@@ -301,11 +291,11 @@ impl Logic {
     let known = self.with_values(full.concl().dest_eq().expect("equation").1)?;
     let known = self.thy.trans(&full, &known)?;
     let plain = known.concl().dest_eq().expect("equation").1.clone();
-    let settled = if let Some(th) = self.prove_over_numbers(&[], &plain, MAX_STEPS)? {
+    let settled = if let Some(th) = self.prove_over_numbers(&[], &plain, crate::budget::get().number_steps)? {
       self.eqt_intro(&th)?
     } else {
       let not = Term::comb(&self.konst("not")?, &plain)?;
-      match self.prove_over_numbers(&[], &not, MAX_STEPS)? {
+      match self.prove_over_numbers(&[], &not, crate::budget::get().number_steps)? {
         Some(th) => self.eqf_intro(&th)?,
         None => {
           return Err(LogicError::Unsupported(

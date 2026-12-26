@@ -474,3 +474,20 @@ fn quantifier_in_goal_antecedent() {
   let weak = p("every y : 'a. (some x : 'a. (par : 'a -> 'a -> bool) x y) and (born : 'a -> bool) y => (cit : 'a -> bool) y");
   assert!(l.prove(&[binney, idle], &weak).unwrap().is_none());
 }
+
+#[test]
+fn tautologies_beyond_machine_word_width() {
+  let l = Logic::new_classical().unwrap();
+  let all = (0..80)
+    .map(|i| format!("(a{i} : bool)"))
+    .collect::<Vec<_>>()
+    .join(" and ");
+  let t = l.parse(&format!("({all}) => (a79 : bool)")).unwrap();
+  assert!(l.is_tautology(&t).unwrap());
+  let th = l.taut(&t).unwrap();
+  assert_eq!(th.concl(), &t);
+  assert!(th.hyps().is_empty());
+  let bad = l.parse(&format!("({all}) => (other : bool)")).unwrap();
+  assert!(!l.is_tautology(&bad).unwrap());
+  assert!(l.taut(&bad).is_err());
+}

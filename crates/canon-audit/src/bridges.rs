@@ -255,8 +255,8 @@ fn candidates(l: &Logic, terms: &[&Term]) -> R<(Vec<Term>, Vec<Term>)> {
       facts.push(pc);
     }
   }
-  rules.truncate(MAX_CANDIDATES);
-  facts.truncate(MAX_CANDIDATES);
+  rules.truncate(canon_logic::budget::get().bridge_candidates);
+  facts.truncate(canon_logic::budget::get().bridge_candidates);
   Ok((rules, facts))
 }
 

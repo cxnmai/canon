@@ -210,7 +210,7 @@ fn arguments_for(
     let support = match found.iter().find(|(s, _)| s.is_disjoint(&removed)) {
       Some((s, _)) => s.clone(),
       None => {
-        if calls == MAX_ARGUMENT_CALLS {
+        if calls == canon_logic::budget::get().argument_calls {
           *truncated = true;
           break;
         }

@@ -128,17 +128,6 @@ pub struct Declared<'a> {
   pub statement: &'a Term,
 }
 
-/// The most instances a rule is weighed in when only what contradicts it
-/// calls for instances.
-const MAX_INSTANCES: usize = 64;
-
-// Explicit exceptions cannot fall back to a single rule. Bound their
-// expansion too, since preference ranking needs a square matrix.
-const MAX_EXPLICIT_INSTANCES: usize = 1024;
-
-/// The most combinations of readings one goal is checked under.
-pub const MAX_COMBINATIONS: usize = 16;
-
 /// A premise label written with several readings, which are its alternatives.
 pub struct Ambiguity {
   pub label: String,
@@ -561,14 +550,15 @@ impl Loaded {
       for (_, v) in &used {
         size = size.saturating_mul(candidates().filter(|w| w.ty == *v.ty()).count());
       }
-      if named.is_empty() && (size == 0 || size > MAX_INSTANCES) {
+      if named.is_empty() && (size == 0 || size > canon_logic::budget::get().rule_instances) {
         out.items.push(it.clone());
         continue;
       }
-      if size > MAX_EXPLICIT_INSTANCES {
+      if size == usize::MAX || (!named.is_empty() && size > canon_logic::budget::get().explicit_instances) {
         return Err(format!(
-          "rule {}: the exception would require more than {MAX_EXPLICIT_INSTANCES} instances",
-          it.label
+          "rule {}: the exception would require more than {} instances",
+          it.label,
+          canon_logic::budget::get().explicit_instances
         ));
       }
       let mut tuples: Vec<Vec<&Word>> = if size == 0 { Vec::new() } else { vec![Vec::new()] };
@@ -740,10 +730,11 @@ impl Loaded {
       .iter()
       .try_fold(1usize, |n, a| n.checked_mul(a.readings.len()))
       .unwrap_or(usize::MAX);
-    if total > MAX_COMBINATIONS {
+    if total == usize::MAX || total > canon_logic::budget::get().readings {
       let picks: Vec<&str> = ambiguities.iter().map(|a| a.readings[0].as_str()).collect();
+      let limit = canon_logic::budget::get().readings;
       return Err(format!(
-        "line {}: `{}` would be checked under {total} combinations of readings, and at most {MAX_COMBINATIONS} are checked at once; \
+        "line {}: `{}` would be checked under {total} combinations of readings, and at most {limit} are checked at once; \
          pick readings on the goal, like `{} {} [{}]`",
         self.entries[upto].line,
         goal.label,
@@ -756,14 +747,14 @@ impl Loaded {
   }
 
   /// Every combination of readings the whole file can be read under, or
-  /// `None` when there are more than `MAX_COMBINATIONS`.
+  /// `None` when there are more than the configured number of readings.
   pub fn all_choices(&self) -> Option<Vec<Choice>> {
     let ambiguities = self.ambiguities(self.entries.len(), &[], None);
     let total = ambiguities
       .iter()
       .try_fold(1usize, |n, a| n.checked_mul(a.readings.len()))
       .unwrap_or(usize::MAX);
-    (total <= MAX_COMBINATIONS).then(|| combinations(&ambiguities))
+    (total != usize::MAX && total <= canon_logic::budget::get().readings).then(|| combinations(&ambiguities))
   }
 
   /// The premises a deductive goal at entry `upto` uses under `choice`.

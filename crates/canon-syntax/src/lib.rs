@@ -20,8 +20,7 @@
 //!   error (it would be captured); the printer never produces it.
 //!
 //! - A decimal literal `2034` is a binary numeral (when the theory has numbers).
-//! - A percentage `5%` or `0.0001%` (any number of decimals, up to 30
-//!   digits) is `percent·` applied to its digits and its decimal places
+//! - A percentage `5%` or `0.0001%` (when its exact ratio fits) is `percent·` applied to its digits and its decimal places
 //!   (when the theory has it).
 //! - A constant listed in `Notation::wrapped` takes its argument in
 //!   parentheses, always: `chance (sick)`.
@@ -36,7 +35,7 @@ mod print;
 
 pub use numeral::{is_numeral, numeral, numeral_big, numeral_value, numeral_value_big};
 pub use parse::{ParseError, parse_term, parse_term_with, parse_type};
-pub use percent::{MAX_PERCENT_DIGITS, PERCENT, Percent, percent_text, percent_value};
+pub use percent::{PERCENT, Percent, percent_text, percent_value};
 pub use print::{print_term, print_term_plain, print_type};
 
 /// Associativity of an infix operator.

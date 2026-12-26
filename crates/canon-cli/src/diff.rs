@@ -10,9 +10,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
-/// The most changed lines tried one by one.
-const MAX_TRIED: usize = 24;
-
 /// A statement and its text.
 struct Line {
   key: String,
@@ -184,7 +181,7 @@ pub fn diff(old: &Version, new: &Version, st: Style, out: &mut String) -> Result
       Some((_, before, _)) if before == verdict => {},
       Some((_, before, _)) => {
         let mut causes = Vec::new();
-        for c in changes.iter().take(MAX_TRIED) {
+        for c in changes.iter().take(canon_logic::budget::get().diff_changes) {
           let line = match c {
             Change::Added(j) | Change::Changed(_, j) => &b[*j],
             Change::Removed(i) => &a[*i],
@@ -196,7 +193,10 @@ pub fn diff(old: &Version, new: &Version, st: Style, out: &mut String) -> Result
           }
         }
         let why = match causes.as_slice() {
-          [] if changes.len() > MAX_TRIED => format!("; none of the first {MAX_TRIED} changes tried brings it back"),
+          [] if changes.len() > canon_logic::budget::get().diff_changes => format!(
+            "; none of the first {} changes tried brings it back",
+            canon_logic::budget::get().diff_changes
+          ),
           [] => "; undoing no single change brings it back".to_string(),
           [one] => format!(", because of {one}"),
           several => format!("; undoing any one of {} brings it back", crate::say::and_list(several)),

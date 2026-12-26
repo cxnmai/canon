@@ -437,7 +437,7 @@ impl Logic {
         let (ea, eb) = (self.num_eval(a)?, self.num_eval(b)?);
         let th = thy.mk_comb(&self.ap_term(h, &ea)?, &eb)?;
         let (x, y) = (rhs(&ea), rhs(&eb));
-        if &**name == "num_mul" && Self::mul_cost(&x, &y) > Self::MAX_MUL_COST {
+        if &**name == "num_mul" && Self::mul_cost(&x, &y) > crate::budget::get().multiply_cost {
           return Err(LogicError::Kernel(KernelError::TooDeep));
         }
         let step = if &**name == "num_add" {
@@ -455,11 +455,6 @@ impl Logic {
       },
     }
   }
-
-  /// Digit steps allowed to multiply two numbers (the work is cubic in
-  /// their length: about 130 bits by 130 bits). Past it the product is not
-  /// computed, like any number too large for a term.
-  const MAX_MUL_COST: u64 = 5_000_000;
 
   fn mul_cost(x: &Term, y: &Term) -> u64 {
     let len = |mut t: &Term| {
@@ -967,7 +962,7 @@ impl Logic {
       .map(|(n, ty)| Term::free(&n, ty))
       .collect::<Result<_, _>>()?;
     let mut out = Vec::new();
-    let mut budget = Self::MAX_INSTANCES;
+    let mut budget = crate::budget::get().arithmetic_instances;
     for t in premises.iter().chain([goal]) {
       self.comparisons_in(t, &words, &mut out, &mut budget)?;
     }
@@ -994,12 +989,8 @@ impl Logic {
     }
   }
 
-  /// A binder body is instantiated at most this many times per problem.
-  const MAX_INSTANCES: usize = 2_000;
-
   fn comparisons_in(&self, t: &Term, words: &[Term], out: &mut Vec<Term>, budget: &mut usize) -> R<()> {
-    const MAX_ATOMS: usize = 64;
-    if out.len() >= MAX_ATOMS {
+    if out.len() >= crate::budget::get().arithmetic_atoms {
       return Ok(());
     }
     if self.is_comparison(t) {

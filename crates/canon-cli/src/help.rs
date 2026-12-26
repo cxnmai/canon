@@ -9,19 +9,21 @@ pub const USAGE: &str = "usage: canon read FILE
        canon lint FILE
        canon check [--why] [--fix] [--questions] [--proof] [--all] [--json] FILE
        canon diff OLD NEW
+       canon budgets
        canon docs [TOPIC]
        canon help [COMMAND]
 ";
 
 const OVERVIEW: &str = "canon: write arguments down and check them
 
-Usage: canon COMMAND [OPTIONS] [FILE]
+Usage: canon [--budget NAME=VALUE]... COMMAND [OPTIONS] [FILE]
 
 Commands:
   read FILE      what Canon understood: every statement in English
   lint FILE      problems visible without checking any goal
   check FILE     one line per goal with its verdict
   diff OLD NEW   what changed between two versions of an argument
+  budgets        list effective search budgets
   docs [TOPIC]   the Canon language: a guide and reference
   help [COMMAND] this text, or a command's options
 
@@ -134,6 +136,9 @@ pub fn text(command: Option<&str>) -> Option<&'static str> {
     Some("lint") => Some(LINT),
     Some("check") => Some(CHECK),
     Some("diff") => Some(DIFF),
+    Some("budgets") => Some(
+      "Usage: canon [--budget NAME=VALUE]... budgets\n\nSet positive integer budgets before any command. For example, canon --budget readings=32 check FILE. See canon docs limits.\n",
+    ),
     Some("docs") => Some(DOCS),
     Some("help") => Some(OVERVIEW),
     Some(_) => None,

@@ -96,10 +96,6 @@ enum Node {
   },
 }
 
-/// Rows allowed at once, and row combinations allowed per search.
-const MAX_ROWS: usize = 3_000;
-const MAX_COMBINATIONS: usize = 60_000;
-
 /// Rows are compared for subsumption pairwise up to this many.
 const SUBSUME_ROWS: usize = 300;
 
@@ -281,8 +277,11 @@ impl Elim {
         .copied()
         .filter(|r| r.a[j].is_negative())
         .collect();
-      self.work += pos.len() * neg.len();
-      if self.work > MAX_COMBINATIONS || pos.len() * neg.len() + rest.len() > 4 * MAX_ROWS {
+      let combinations = pos.len().checked_mul(neg.len())?;
+      self.work = self.work.checked_add(combinations)?;
+      if self.work > crate::budget::get().linear_combinations
+        || combinations.checked_add(rest.len())? > crate::budget::get().linear_rows.saturating_mul(4)
+      {
         return None;
       }
       for r in &rest {
@@ -292,18 +291,18 @@ impl Elim {
         for n in &neg {
           let row = self.combine(&-&n.a[j], p, &p.a[j], n);
           set.add(row);
-          if set.rows.len() > 4 * MAX_ROWS {
+          if set.rows.len() > crate::budget::get().linear_rows.saturating_mul(4) {
             return None;
           }
         }
       }
     }
     self.rows = set.rows;
-    if self.rows.len() > 4 * MAX_ROWS {
+    if self.rows.len() > crate::budget::get().linear_rows.saturating_mul(4) {
       return None;
     }
     self.prune();
-    (self.rows.len() <= MAX_ROWS).then_some(())
+    (self.rows.len() <= crate::budget::get().linear_rows).then_some(())
   }
 
   /// Drop each row some other row implies: no larger constant and
@@ -400,7 +399,7 @@ impl RowSet {
 /// at least 0), if elimination finds one within its limits.
 fn farkas(forms: &[Form]) -> Option<Vec<BigInt>> {
   let mut e = Elim::new(forms);
-  if e.rows.len() > MAX_ROWS {
+  if e.rows.len() > crate::budget::get().linear_rows {
     return None;
   }
   loop {
@@ -906,8 +905,6 @@ impl Logic {
   /// rules (`every c. listed c => notice = 60`) or under `ought`
   /// (`a <= 2`, `b <= 2` and `a + b = 5`).
   pub(crate) fn lin_lemmas(&self, facts: &[Thm], atoms: &[Term]) -> R<Vec<Thm>> {
-    const MAX_LEMMAS: usize = 256;
-    const MAX_CHECKS: usize = 20_000;
     let o = self.ops()?;
     let base = self.diffs(facts)?;
     // Each literal with its facts and their forms.
@@ -950,7 +947,7 @@ impl Logic {
     for x in 0..n {
       for y in x + 1..n {
         if lits[x].0 != lits[y].0
-          && out.len() < MAX_LEMMAS
+          && out.len() < crate::budget::get().linear_lemmas
           && let Some(th) = lemma(&[x, y])?
         {
           clash[x][y] = true;
@@ -965,7 +962,7 @@ impl Logic {
           continue;
         }
         for z in y + 1..n {
-          if out.len() >= MAX_LEMMAS || checks >= MAX_CHECKS {
+          if out.len() >= crate::budget::get().linear_lemmas || checks >= crate::budget::get().linear_checks {
             return Ok(out);
           }
           if lits[z].0 == lits[x].0 || lits[z].0 == lits[y].0 || clash[x][z] || clash[y][z] {
@@ -1006,9 +1003,6 @@ impl Logic {
   /// whole number further (`x <= 2` ruled out gives `3 <= x`), which may
   /// contradict them. So `2 * x = 7` and `2 * x = 2 * y + 1` are refuted.
   pub(crate) fn lin_refute_whole(&self, facts: &[Thm]) -> R<Option<Thm>> {
-    const MAX_UNKNOWNS: usize = 5;
-    const MAX_CUTS: usize = 12;
-    const MAX_CONSTANTS: usize = 6;
     if let Some(f) = self.lin_refute(facts)? {
       return Ok(Some(f));
     }
@@ -1033,7 +1027,7 @@ impl Logic {
       }
     }
     // With every coefficient 1 the fractions already tell everything here.
-    if parts.is_empty() || unknowns.len() > MAX_UNKNOWNS {
+    if parts.is_empty() || unknowns.len() > crate::budget::get().linear_unknowns {
       return Ok(None);
     }
     let mut tries: Vec<Term> = Vec::new();
@@ -1067,7 +1061,7 @@ impl Logic {
       }
     }
     for (x, k) in &parts {
-      for c in constants.iter().take(MAX_CONSTANTS) {
+      for c in constants.iter().take(crate::budget::get().linear_constants) {
         let t = o.le(x, &self.numeral_big(&(c / k))?)?;
         if !tries.contains(&t) {
           tries.push(t);
@@ -1091,7 +1085,7 @@ impl Logic {
           return Ok(Some(f));
         }
         cuts += 1;
-        if cuts == MAX_CUTS {
+        if cuts == crate::budget::get().linear_cuts {
           return Ok(None);
         }
       }

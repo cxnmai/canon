@@ -3,7 +3,7 @@
 use crate::check::Row;
 use crate::deductive::Lemma;
 use crate::lint::{contradict, contradiction};
-use crate::load::{Expect, Loaded, MAX_COMBINATIONS, applied, combinations, is_builtin};
+use crate::load::{Expect, Loaded, applied, combinations, is_builtin};
 use canon_audit::{Outcome, Premise, consistency};
 use canon_logic::Logic;
 
@@ -122,8 +122,11 @@ pub fn standalone(f: &mut Loaded) -> Result<Vec<Finding>, String> {
   let total = ambiguities
     .iter()
     .fold(1usize, |n, a| n.saturating_mul(a.readings.len()));
-  if total > MAX_COMBINATIONS {
-    return Err(format!("more than {MAX_COMBINATIONS} combinations of premise readings"));
+  if total == usize::MAX || total > canon_logic::budget::get().readings {
+    return Err(format!(
+      "more than {} combinations of premise readings",
+      canon_logic::budget::get().readings
+    ));
   }
   let sets: Vec<Vec<_>> = combinations(&ambiguities)
     .into_iter()

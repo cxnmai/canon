@@ -1,5 +1,5 @@
 //! Percentage literals: `5%`, `0.25%`, `0.0001%`, exact to any number of
-//! decimals (up to `MAX_PERCENT_DIGITS` digits).
+//! decimals whose mantissa and share denominator fit the representation.
 
 use crate::numeral_value;
 use canon_kernel::{Term, View};
@@ -8,9 +8,6 @@ use canon_kernel::{Term, View};
 /// them are decimals: `5%` is `percent· 5 0`, `0.25%` is `percent· 25 2`.
 /// Its name cannot be typed.
 pub const PERCENT: &str = "percent·";
-
-/// The most digits a percentage may have (it must fit in 128 bits).
-pub const MAX_PERCENT_DIGITS: usize = 30;
 
 /// A percentage as written: `mantissa` with `decimals` places, `0.25%` is
 /// `25` with 2. Canonical: no trailing zero in a decimal part.
@@ -25,14 +22,12 @@ impl Percent {
   /// `("0", "25")`), or `None` if it has too many digits.
   pub fn parse(whole: &str, frac: &str) -> Option<Percent> {
     let frac = frac.trim_end_matches('0');
-    if whole.len() + frac.len() > MAX_PERCENT_DIGITS {
-      return None;
-    }
-    let mantissa = format!("{whole}{frac}").parse().ok()?;
-    Some(Percent {
-      mantissa,
+    let value = Percent {
+      mantissa: format!("{whole}{frac}").parse().ok()?,
       decimals: u32::try_from(frac.len()).ok()?,
-    })
+    };
+    value.ratio()?;
+    Some(value)
   }
 
   /// The share it stands for, `numerator / denominator` of the whole
@@ -167,6 +162,11 @@ mod tests {
     assert_eq!(Percent::HUNDRED.saturating_sub(p("90", "123456")).text(), "9.876544%");
     assert_eq!(Percent::HUNDRED.saturating_sub(p("99", "9")).text(), "0.1%");
     assert_eq!(p("1", "").saturating_sub(p("2", "")), Percent::ZERO);
-    assert!(Percent::parse(&"9".repeat(31), "").is_none());
+    assert!(Percent::parse(&"9".repeat(31), "").is_some());
+    assert!(Percent::parse(&"9".repeat(40), "").is_none());
+    let tiny = p("0", &format!("{}1", "0".repeat(35)));
+    assert_eq!(tiny.ratio(), Some((1, 10u128.pow(38))));
+    assert_eq!(Percent::HUNDRED.saturating_sub(tiny).saturating_add(tiny), Percent::HUNDRED);
+    assert!(Percent::parse("0", &"1".repeat(37)).is_none());
   }
 }

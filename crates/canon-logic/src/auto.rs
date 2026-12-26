@@ -1,10 +1,9 @@
 //! Untrusted automation that produces kernel theorems.
 //!
 //! - [`Logic::taut`] proves propositional tautologies. Maximal non-connective
-//!   boolean subterms, quantified ones included, are treated as atoms. A native
-//!   truth table decides the question first; the kernel proof then abstracts
-//!   the atoms to variables, splits on each with `bool_cases`, evaluates the
-//!   leaves with `eval`, and instantiates the atoms back.
+//!   boolean subterms, quantified ones included, are treated as atoms.
+//!   SAT decides the skeleton. The proof is built by the kernel using
+//!   the same propositional tactics as ordinary goals.
 //! - [`Logic::prove`] proves a goal from premises (Gilmore-style). It tries
 //!   the problem propositionally; then strips the goal's leading `!`,
 //!   instantiates the premises' leading `!` with the ground terms of the
@@ -42,25 +41,6 @@ pub(crate) enum Op {
   Or,
   Imp,
   Iff,
-}
-
-impl Prop {
-  fn eval(&self, v: u64) -> bool {
-    match self {
-      Prop::Atom(i) => v >> i & 1 == 1,
-      Prop::Const(b) => *b,
-      Prop::Not(p) => !p.eval(v),
-      Prop::Bin(op, a, b) => {
-        let (a, b) = (a.eval(v), b.eval(v));
-        match op {
-          Op::And => a && b,
-          Op::Or => a || b,
-          Op::Imp => !a || b,
-          Op::Iff => a == b,
-        }
-      },
-    }
-  }
 }
 
 /// `premises ⊨ goal` over `n` atoms, by SAT: the premises plus `¬goal` are
@@ -136,14 +116,6 @@ impl Atoms {
   }
 }
 
-/// Largest number of atoms the native check and the kernel proof accept.
-pub const MAX_ATOMS: usize = 20;
-/// Cap on premise instances generated per problem.
-pub const MAX_INSTANCES: usize = 400;
-/// Cap on quantifier lemmas generated per problem.
-const MAX_QUANTIFIER_LEMMAS: usize = 300;
-/// Cap on equality lemmas generated per problem.
-pub const MAX_LEMMAS: usize = 60;
 /// `Item::premise` of an equality lemma (no premise; proved outright).
 const LEMMA: usize = usize::MAX;
 
@@ -176,70 +148,17 @@ impl Logic {
   pub fn is_tautology(&self, t: &Term) -> R<bool> {
     let mut atoms = Atoms::default();
     let p = self.skeleton(t, &mut atoms);
-    let n = atoms.0.len();
-    if n > MAX_ATOMS {
-      return shape("is_tautology: too many atoms");
-    }
-    Ok((0..1u64 << n).all(|v| p.eval(v)))
+    Ok(entails(&[], &p, atoms.0.len()))
   }
 
-  /// `⊢ t` for a propositional tautology `t` (atoms as described in the module docs).
+  /// Prove a tautology independently of the SAT result.
   pub fn taut(&self, t: &Term) -> R<Thm> {
     if !self.is_tautology(t)? {
       return shape("taut: not a tautology");
     }
-    let mut atoms = Atoms::default();
-    let p = self.skeleton(t, &mut atoms);
-    // Abstract the atoms to fresh boolean variables.
-    let mut xs = Vec::with_capacity(atoms.0.len());
-    for i in 0..atoms.0.len() {
-      let x = self.fresh(&format!("atom{i}"), &Type::bool(), &[t])?;
-      xs.push(x);
-    }
-    let abstracted = self.rebuild(&p, &xs)?;
-    let th = self.split(&abstracted, &xs)?;
-    let theta: Vec<(Term, Term)> = xs.iter().cloned().zip(atoms.0.iter().cloned()).collect();
-    let th = self.thy.inst(&theta, &th)?;
-    if th.concl() != t {
-      return shape("taut: atom abstraction did not round-trip");
-    }
-    Ok(th)
-  }
-
-  fn rebuild(&self, p: &Prop, xs: &[Term]) -> R<Term> {
-    Ok(match p {
-      Prop::Atom(i) => xs[*i].clone(),
-      Prop::Const(b) => self.konst(if *b { "T" } else { "F" })?,
-      Prop::Not(a) => Term::comb(&self.konst("not")?, &self.rebuild(a, xs)?)?,
-      Prop::Bin(op, a, b) => {
-        let (a, b) = (self.rebuild(a, xs)?, self.rebuild(b, xs)?);
-        match op {
-          Op::And => self.mk_binop("and", &a, &b)?,
-          Op::Or => self.mk_binop("or", &a, &b)?,
-          Op::Imp => self.mk_binop("imp", &a, &b)?,
-          Op::Iff => Term::mk_eq(&a, &b)?,
-        }
-      },
-    })
-  }
-
-  /// `⊢ phi` for a tautology over the boolean variables `xs`, by case splits.
-  fn split(&self, phi: &Term, xs: &[Term]) -> R<Thm> {
-    let thy = &self.thy;
-    let Some((x, rest)) = xs.split_first() else {
-      return self.eqt_elim(&self.eval(phi)?);
-    };
-    let lam = Term::abs(x, phi)?;
-    let case = |v: &str| -> R<Thm> {
-      let val = self.konst(v)?;
-      let inst = self.instance(&lam, &val)?; // phi[v/x]
-      let th = self.split(&inst, rest)?; // ⊢ phi[v/x]
-      let xv = thy.assume(&Term::mk_eq(x, &val)?)?;
-      let eq = self.rewrite_case(&lam, x, &val, &xv)?; // {x = v} ⊢ phi = phi[v/x]
-      Ok(thy.eq_mp(&self.sym(&eq)?, &th)?)
-    };
-    let (t, f) = (case("T")?, case("F")?);
-    self.disj_cases(&self.bool_cases(x)?, &t, &f)
+    self
+      .prove_propositional(&[], t)?
+      .ok_or_else(|| LogicError::Unsupported("tautology established by SAT but no kernel proof found within search budgets".into()))
   }
 
   // ---- proving a goal from premises ----
@@ -275,7 +194,7 @@ impl Logic {
       }
       for t in premises.iter().chain([goal]) {
         if self.ranges_over_numbers(t)? {
-          return self.unfolded(premises, goal, |ps, g| self.prove_over_numbers(ps, g, crate::over_numbers::MAX_STEPS));
+          return self.unfolded(premises, goal, |ps, g| self.prove_over_numbers(ps, g, crate::budget::get().number_steps));
         }
       }
       return Ok(None);
@@ -514,10 +433,10 @@ impl Logic {
     for _ in 0..3 {
       let mut all = terms.clone();
       all.extend(lemmas.iter().cloned());
-      let next = self.equality_lemmas(&all, true, MAX_LEMMAS)?;
+      let next = self.equality_lemmas(&all, true, crate::budget::get().equality_lemmas)?;
       let before = lemmas.len();
       for lemma in next {
-        if !lemmas.contains(&lemma) && lemmas.len() < MAX_LEMMAS {
+        if !lemmas.contains(&lemma) && lemmas.len() < crate::budget::get().equality_lemmas {
           lemmas.push(lemma);
         }
       }
@@ -550,7 +469,7 @@ impl Logic {
       all.extend(quantified.iter().map(|l| l.term.clone()));
       let before = quantified.len();
       for lemma in self.quantifier_lemmas(&all, &ground)? {
-        if quantified.len() < MAX_QUANTIFIER_LEMMAS && !quantified.iter().any(|l| l.term == lemma.term) {
+        if quantified.len() < crate::budget::get().quantifier_lemmas && !quantified.iter().any(|l| l.term == lemma.term) {
           quantified.push(lemma);
         }
       }
@@ -988,7 +907,14 @@ impl Logic {
       let mut parts = Vec::new();
       conjunct_parts(p, &mut Vec::new(), &mut parts);
       for (path, part) in parts {
-        let Some(full) = self.spread(&part, ground, MAX_INSTANCES.saturating_sub(out.len()))? else {
+        let Some(full) = self.spread(
+          &part,
+          ground,
+          crate::budget::get()
+            .proof_instances
+            .saturating_sub(out.len()),
+        )?
+        else {
           return Ok(out);
         };
         for (terms, t) in full {
@@ -1005,7 +931,14 @@ impl Logic {
           if ants.is_empty() || self.forall_type(c).is_none() {
             continue;
           }
-          let Some(inner) = self.spread(c, ground, MAX_INSTANCES.saturating_sub(out.len()))? else {
+          let Some(inner) = self.spread(
+            c,
+            ground,
+            crate::budget::get()
+              .proof_instances
+              .saturating_sub(out.len()),
+          )?
+          else {
             return Ok(out);
           };
           out.extend(inner.into_iter().map(|(inner, _)| Item {

@@ -16,16 +16,6 @@
 use crate::{Logic, R};
 use canon_kernel::{Term, Thm, View};
 
-/// Maximum nesting of non-invertible search steps (a choice that may need backtracking).
-/// Invertible steps each shrink the problem, so they are not counted: a long
-/// chain of modus ponens or a wide conjunction is a long proof, not a deep search.
-const MAX_DEPTH: usize = 64;
-
-/// Sequents looked at per problem. The rules can double the problem at every
-/// disjunction and nested implication, so a few formulas could otherwise
-/// keep the search busy for minutes.
-const MAX_SEQUENTS: usize = 4_000;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Form<'a> {
   True,
@@ -64,14 +54,14 @@ fn form(t: &Term) -> Form<'_> {
 impl Logic {
   /// A proof of `goal` from the context theorems, in intuitionistic
   /// propositional logic over opaque atoms, or `None` (none exists, or the
-  /// search ran out of `MAX_SEQUENTS`).
+  /// search ran out of its sequent budget).
   pub fn prove_intuitionistic(&self, ctx: &[Thm], goal: &Term) -> R<Option<Thm>> {
-    self.ij(ctx.to_vec(), goal, 0, &mut { MAX_SEQUENTS })
+    self.ij(ctx.to_vec(), goal, 0, &mut { crate::budget::get().sequents })
   }
 
   fn ij(&self, mut ctx: Vec<Thm>, goal: &Term, depth: usize, budget: &mut usize) -> R<Option<Thm>> {
     let thy = &self.thy;
-    if depth > MAX_DEPTH || *budget == 0 {
+    if depth > crate::budget::get().choice_depth || *budget == 0 {
       return Ok(None);
     }
     *budget -= 1;
