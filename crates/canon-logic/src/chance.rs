@@ -1247,13 +1247,16 @@ impl Logic {
         (no.len() == 1 && yes.len() == 1).then(|| (no.remove(0), yes.remove(0), y))
       })
       .collect();
-    let ways: Vec<usize> = if open.len() < usize::BITS as usize && (1usize << open.len()) <= crate::budget::get().chance_ways {
-      (0..1usize << open.len()).collect()
-    } else {
-      vec![0, usize::MAX]
-    };
+    // Traverse complete products lazily. If the product would exceed the
+    // allowance, try the two extremes without shifting by the word size.
+    let combinations = u32::try_from(open.len())
+      .ok()
+      .and_then(|n| 1usize.checked_shl(n));
+    let all = combinations.filter(|&n| n <= crate::budget::get().chance_ways);
+    let extremes = if all.is_some() { Vec::new() } else { vec![0, usize::MAX] };
+    let ways = (0..all.unwrap_or(0)).chain(extremes);
     let mut out = Vec::new();
-    for way in ways.into_iter().take(crate::budget::get().chance_ways) {
+    for way in ways.take(crate::budget::get().chance_ways) {
       let mut with = base.clone();
       for (i, (no, yes, y)) in open.iter().enumerate() {
         if way == usize::MAX || (way != 0 && way >> i & 1 == 1) {

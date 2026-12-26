@@ -9,6 +9,10 @@ use canon_kernel::{Term, View};
 /// Its name cannot be typed.
 pub const PERCENT: &str = "percent·";
 
+/// Largest possible significant mantissa width. Parsing uses checked
+/// conversion and permits leading and trailing padding beyond this width.
+pub const MAX_PERCENT_DIGITS: usize = u128::MAX.ilog10() as usize + 1;
+
 /// A percentage as written: `mantissa` with `decimals` places, `0.25%` is
 /// `25` with 2. Canonical: no trailing zero in a decimal part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

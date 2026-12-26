@@ -155,11 +155,11 @@ pub enum Necessity {
   NotShownNecessary(Searched),
 }
 
-/// Search limit: the number of propositional variables (parameter table
+/// Default search limit: the number of propositional variables (parameter table
 /// entries plus Tseitin gates) grounding may create for one domain size. When
 /// it is exceeded the search stops there (`Outcome::NoModel::capped_at`). It
 /// bounds memory and grounding time; it is not a bound on solver effort.
-pub const MAX_GROUND_VARS: u64 = 1 << 22;
+pub const MAX_GROUND_VARS: u64 = canon_logic::budget::Budgets::DEFAULT.ground_vars;
 
 /// A certified model of all premises (a consistency witness), if one exists
 /// with at most `max_domain` elements.
@@ -1650,7 +1650,7 @@ pub struct Report {
 }
 
 /// Prover calls allowed when enumerating supports.
-pub const MAX_SUPPORT_CALLS: usize = 32;
+pub const MAX_SUPPORT_CALLS: usize = canon_logic::budget::Budgets::DEFAULT.support_calls;
 
 /// Every minimal support for `goal` among `premises` that `Logic::prove`
 /// finds, by Reiter's hitting-set tree: each support the prover returns is

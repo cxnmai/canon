@@ -30,9 +30,13 @@ macro_rules! budgets {
       $(pub $name: $ty,)+
     }
 
+    impl Budgets {
+      pub const DEFAULT: Self = Self { $($name: $value,)+ };
+    }
+
     impl Default for Budgets {
       fn default() -> Self {
-        Self { $($name: $value,)+ }
+        Self::DEFAULT
       }
     }
 

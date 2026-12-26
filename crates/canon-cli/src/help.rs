@@ -137,7 +137,7 @@ pub fn text(command: Option<&str>) -> Option<&'static str> {
     Some("check") => Some(CHECK),
     Some("diff") => Some(DIFF),
     Some("budgets") => Some(
-      "Usage: canon [--budget NAME=VALUE]... budgets\n\nSet positive integer budgets before any command. For example, canon --budget readings=32 check FILE. See canon docs limits.\n",
+      "Usage: canon [--budget NAME=VALUE]... budgets\n\nSet positive integer budgets before any command. Finite collections also accept unlimited. For example, canon --budget readings=32 check FILE. See canon docs limits.\n",
     ),
     Some("docs") => Some(DOCS),
     Some("help") => Some(OVERVIEW),

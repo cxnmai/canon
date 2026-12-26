@@ -35,7 +35,7 @@ mod print;
 
 pub use numeral::{is_numeral, numeral, numeral_big, numeral_value, numeral_value_big};
 pub use parse::{ParseError, parse_term, parse_term_with, parse_type};
-pub use percent::{PERCENT, Percent, percent_text, percent_value};
+pub use percent::{MAX_PERCENT_DIGITS, PERCENT, Percent, percent_text, percent_value};
 pub use print::{print_term, print_term_plain, print_type};
 
 /// Associativity of an infix operator.

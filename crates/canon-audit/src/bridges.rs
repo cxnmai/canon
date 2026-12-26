@@ -39,7 +39,7 @@ pub struct Bridge {
 }
 
 /// Candidate assumptions tried, at most.
-pub const MAX_CANDIDATES: usize = 400;
+pub const MAX_CANDIDATES: usize = canon_logic::budget::Budgets::DEFAULT.bridge_candidates;
 
 /// Up to `max` certified bridges for `goal`, best first. A hidden assumption
 /// should complete the stated argument, not replace it, so bridges whose
