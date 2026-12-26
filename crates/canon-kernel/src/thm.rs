@@ -3,8 +3,9 @@
 use crate::KernelError as E;
 use crate::term::{Term, View};
 use crate::types::{Name, Type, TypeKind};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{self, AtomicU64};
 
 type R<T> = Result<T, E>;
 
@@ -52,9 +53,24 @@ impl Thm {
   }
 }
 
+/// Merge two sorted, duplicate-free lists into one. Of two α-equivalent
+/// hypotheses the one from `b` is kept.
 fn union<T: Ord + Clone>(a: &[T], b: &[T]) -> Vec<T> {
-  let set: BTreeSet<&T> = a.iter().chain(b).collect();
-  set.into_iter().cloned().collect()
+  let (mut a, mut b) = (a, b);
+  let mut out = Vec::with_capacity(a.len() + b.len());
+  while let ([x, a_rest @ ..], [y, b_rest @ ..]) = (a, b) {
+    let ord = x.cmp(y);
+    out.push(if ord == Ordering::Less { x.clone() } else { y.clone() });
+    if ord != Ordering::Greater {
+      a = a_rest;
+    }
+    if ord != Ordering::Less {
+      b = b_rest;
+    }
+  }
+  out.extend_from_slice(a);
+  out.extend_from_slice(b);
+  out
 }
 
 fn normalize(mut hyps: Vec<Term>) -> Vec<Term> {
@@ -79,7 +95,7 @@ impl Theory {
     let mut consts = BTreeMap::new();
     consts.insert(Name::from("="), eq_ty);
     Theory {
-      id: NEXT_THEORY.fetch_add(1, Ordering::Relaxed),
+      id: NEXT_THEORY.fetch_add(1, atomic::Ordering::Relaxed),
       types,
       consts,
       postulates: BTreeMap::new(),
@@ -111,29 +127,24 @@ impl Theory {
     if th.theory == self.id { Ok(()) } else { Err(E::ForeignTheorem) }
   }
 
+  /// Depth is bounded by construction (every `Type` is at most `MAX_DEPTH`
+  /// deep), and each node is visited once per theory.
   pub fn check_type(&self, ty: &Type) -> R<()> {
-    self.check_type_seen(ty, &mut HashSet::new())
-  }
-
-  /// `check_type`, visiting each shared type node once. Depth is bounded by
-  /// construction (every `Type` is at most `MAX_DEPTH` deep).
-  fn check_type_seen(&self, ty: &Type, seen: &mut HashSet<usize>) -> R<()> {
-    if !seen.insert(ty.key()) {
+    if ty.checked().within(self.id) {
       return Ok(());
     }
-    match ty.kind() {
-      TypeKind::Var(_) => Ok(()),
-      TypeKind::App(op, args) => {
-        let arity = self
-          .types
-          .get(op)
-          .ok_or_else(|| E::UnknownType(op.clone()))?;
-        if *arity != args.len() {
-          return Err(E::WrongArity(op.clone()));
-        }
-        args.iter().try_for_each(|a| self.check_type_seen(a, seen))
-      },
+    if let TypeKind::App(op, args) = ty.kind() {
+      let arity = self
+        .types
+        .get(op)
+        .ok_or_else(|| E::UnknownType(op.clone()))?;
+      if *arity != args.len() {
+        return Err(E::WrongArity(op.clone()));
+      }
+      args.iter().try_for_each(|a| self.check_type(a))?;
     }
+    ty.checked().set(self.id);
+    Ok(())
   }
 
   /// Well-formedness in this theory (spec §2).
@@ -141,9 +152,8 @@ impl Theory {
     if !t.is_locally_closed() {
       return Err(E::NotLocallyClosed);
     }
-    let mut seen = HashSet::new();
-    t.for_each_node(&mut |c, ty| {
-      self.check_type_seen(ty, &mut seen)?;
+    t.check_nodes(self.id, &mut |c, ty| {
+      self.check_type(ty)?;
       if let Some(name) = c {
         let generic = self
           .consts

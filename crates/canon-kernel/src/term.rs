@@ -7,12 +7,15 @@
 //! Traversals visit each shared node once (memoized on node identity), so
 //! terms with heavy sharing cost time linear in their *graph*, not tree, size.
 
-use crate::types::{Name, Type};
+use crate::types::{Checked, HashMap, HashSet, Name, SHALLOW, Type, cmp_names, hash_of};
 use crate::{KernelError, MAX_DEPTH};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::sync::Arc;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, LazyLock};
+
+static EQ: LazyLock<Name> = LazyLock::new(|| "=".into());
 
 #[derive(Clone)]
 pub struct Term(Arc<Node>);
@@ -24,6 +27,14 @@ struct Node {
   depth: u32,
   /// 1 + the largest dangling bound index, or 0 if none.
   loose: u32,
+  /// A function of the term's structure, binder hints left out: α-equivalent
+  /// terms have equal hashes.
+  hash: u64,
+  /// Whether a free variable occurs.
+  free: bool,
+  /// Whether a type variable occurs, in the type of any node or binder.
+  open: bool,
+  checked: Checked,
 }
 
 enum Kind {
@@ -50,17 +61,48 @@ type Memo = HashMap<(usize, u32), Term>;
 
 impl Term {
   fn node(kind: Kind, ty: Type) -> R<Term> {
-    let (children, loose) = match &kind {
-      Kind::Free(_) | Kind::Const(_) => (0, 0),
-      Kind::Bound(i) => (0, i.checked_add(1).ok_or(KernelError::TooDeep)?),
-      Kind::Comb(f, x) => (f.0.depth.max(x.0.depth), f.0.loose.max(x.0.loose)),
-      Kind::Abs(_, _, b) => (b.0.depth, b.0.loose.saturating_sub(1)),
+    let (children, loose, free, open) = match &kind {
+      Kind::Free(_) => (0, 0, true, false),
+      Kind::Const(_) => (0, 0, false, false),
+      Kind::Bound(i) => (0, i.checked_add(1).ok_or(KernelError::TooDeep)?, false, false),
+      Kind::Comb(f, x) => (
+        f.0.depth.max(x.0.depth),
+        f.0.loose.max(x.0.loose),
+        f.0.free || x.0.free,
+        f.0.open || x.0.open,
+      ),
+      Kind::Abs(_, bty, b) => (b.0.depth, b.0.loose.saturating_sub(1), b.0.free, b.0.open || bty.is_open()),
     };
+    let open = open || ty.is_open();
     let depth = children.max(ty.depth()) + 1;
     if depth > MAX_DEPTH {
       return Err(KernelError::TooDeep);
     }
-    Ok(Term(Arc::new(Node { kind, ty, depth, loose })))
+    let hash = match &kind {
+      Kind::Free(n) => hash_of((tag(&kind), n, &ty)),
+      Kind::Const(n) => hash_of((tag(&kind), n, &ty)),
+      Kind::Bound(i) => hash_of((tag(&kind), i, &ty)),
+      Kind::Comb(f, x) => hash_of((tag(&kind), f, x)),
+      Kind::Abs(_, bty, b) => hash_of((tag(&kind), bty, b)),
+    };
+    let checked = Checked::default();
+    Ok(Term(Arc::new(Node {
+      kind,
+      ty,
+      depth,
+      loose,
+      hash,
+      free,
+      open,
+      checked,
+    })))
+  }
+
+  /// Whether a traversal can meet this node twice: a node with one owner is
+  /// reached only through that owner, itself visited once. Other owners
+  /// (outside the term, or on another thread) only make the answer `true`.
+  fn is_shared(&self) -> bool {
+    Arc::strong_count(&self.0) > 1
   }
 
   fn key(&self) -> usize {
@@ -90,7 +132,7 @@ impl Term {
     let Kind::Free(name) = &v.0.kind else {
       return Err(KernelError::NotAVariable);
     };
-    let closed = body.close(name, &v.0.ty, 0, &mut HashMap::new())?;
+    let closed = body.close(name, &v.0.ty, 0, &mut HashMap::default())?;
     Term::abs_raw(name.clone(), v.0.ty.clone(), closed)
   }
 
@@ -104,7 +146,7 @@ impl Term {
       return Err(KernelError::TypeMismatch);
     }
     let ty = l.0.ty.clone();
-    let eq = Term::constant("=", Type::fun(ty.clone(), Type::fun(ty, Type::bool())?)?)?;
+    let eq = Term::node(Kind::Const(EQ.clone()), Type::fun(ty.clone(), Type::fun(ty, Type::bool())?)?)?;
     Term::comb(&Term::comb(&eq, l)?, r)
   }
 
@@ -145,7 +187,7 @@ impl Term {
       return None;
     };
     Some(Term::free(name, bty.clone()).and_then(|v| {
-      let opened = body.open(&v, 0, &mut HashMap::new())?;
+      let opened = body.open(&v, 0, &mut HashMap::default())?;
       Ok((v, opened))
     }))
   }
@@ -154,7 +196,7 @@ impl Term {
   pub(crate) fn beta_reduce(&self) -> Option<R<Term>> {
     let (f, a) = self.dest_comb()?;
     match &f.0.kind {
-      Kind::Abs(_, _, body) => Some(body.open(a, 0, &mut HashMap::new())),
+      Kind::Abs(_, _, body) => Some(body.open(a, 0, &mut HashMap::default())),
       _ => None,
     }
   }
@@ -165,7 +207,11 @@ impl Term {
 
   /// Replace free variable `name:ty` by bound index `k` (k counts enclosing binders).
   fn close(&self, name: &Name, ty: &Type, k: u32, memo: &mut Memo) -> R<Term> {
-    if let Some(done) = memo.get(&(self.key(), k)) {
+    if !self.0.free {
+      return Ok(self.clone());
+    }
+    let shared = self.is_shared();
+    if shared && let Some(done) = memo.get(&(self.key(), k)) {
       return Ok(done.clone());
     }
     let out = match &self.0.kind {
@@ -174,7 +220,9 @@ impl Term {
       Kind::Comb(f, x) => Term::comb(&f.close(name, ty, k, memo)?, &x.close(name, ty, k, memo)?)?,
       Kind::Abs(h, bty, b) => Term::abs_raw(h.clone(), bty.clone(), b.close(name, ty, k + 1, memo)?)?,
     };
-    memo.insert((self.key(), k), out.clone());
+    if shared {
+      memo.insert((self.key(), k), out.clone());
+    }
     Ok(out)
   }
 
@@ -183,7 +231,8 @@ impl Term {
     if self.0.loose <= k {
       return Ok(self.clone());
     }
-    if let Some(done) = memo.get(&(self.key(), k)) {
+    let shared = self.is_shared();
+    if shared && let Some(done) = memo.get(&(self.key(), k)) {
       return Ok(done.clone());
     }
     let out = match &self.0.kind {
@@ -192,17 +241,23 @@ impl Term {
       Kind::Comb(f, x) => Term::comb(&f.open(a, k, memo)?, &x.open(a, k, memo)?)?,
       Kind::Abs(h, bty, b) => Term::abs_raw(h.clone(), bty.clone(), b.open(a, k + 1, memo)?)?,
     };
-    memo.insert((self.key(), k), out.clone());
+    if shared {
+      memo.insert((self.key(), k), out.clone());
+    }
     Ok(out)
   }
 
   /// Simultaneous substitution of free variables by locally closed terms of the same type.
   pub(crate) fn subst(&self, theta: &BTreeMap<(Name, Type), Term>) -> R<Term> {
-    self.subst_memo(theta, &mut HashMap::new())
+    self.subst_memo(theta, &mut HashMap::default())
   }
 
   fn subst_memo(&self, theta: &BTreeMap<(Name, Type), Term>, memo: &mut Memo) -> R<Term> {
-    if let Some(done) = memo.get(&(self.key(), 0)) {
+    if !self.0.free {
+      return Ok(self.clone());
+    }
+    let shared = self.is_shared();
+    if shared && let Some(done) = memo.get(&(self.key(), 0)) {
       return Ok(done.clone());
     }
     let out = match &self.0.kind {
@@ -214,17 +269,23 @@ impl Term {
       Kind::Comb(f, x) => Term::comb(&f.subst_memo(theta, memo)?, &x.subst_memo(theta, memo)?)?,
       Kind::Abs(h, bty, b) => Term::abs_raw(h.clone(), bty.clone(), b.subst_memo(theta, memo)?)?,
     };
-    memo.insert((self.key(), 0), out.clone());
+    if shared {
+      memo.insert((self.key(), 0), out.clone());
+    }
     Ok(out)
   }
 
   /// Instantiate type variables everywhere in the term.
   pub(crate) fn inst_type(&self, theta: &BTreeMap<Name, Type>) -> R<Term> {
-    self.inst_type_memo(theta, &mut HashMap::new(), &mut HashMap::new())
+    self.inst_type_memo(theta, &mut HashMap::default(), &mut HashMap::default())
   }
 
   fn inst_type_memo(&self, theta: &BTreeMap<Name, Type>, memo: &mut Memo, tmemo: &mut HashMap<usize, Type>) -> R<Term> {
-    if let Some(done) = memo.get(&(self.key(), 0)) {
+    if !self.0.open {
+      return Ok(self.clone());
+    }
+    let shared = self.is_shared();
+    if shared && let Some(done) = memo.get(&(self.key(), 0)) {
       return Ok(done.clone());
     }
     let out = match &self.0.kind {
@@ -234,17 +295,19 @@ impl Term {
       Kind::Comb(f, x) => Term::comb(&f.inst_type_memo(theta, memo, tmemo)?, &x.inst_type_memo(theta, memo, tmemo)?)?,
       Kind::Abs(h, bty, b) => Term::abs_raw(h.clone(), bty.subst_memo(theta, tmemo)?, b.inst_type_memo(theta, memo, tmemo)?)?,
     };
-    memo.insert((self.key(), 0), out.clone());
+    if shared {
+      memo.insert((self.key(), 0), out.clone());
+    }
     Ok(out)
   }
 
   /// Free variables as (name, type) pairs.
   pub fn free_vars(&self, out: &mut BTreeSet<(Name, Type)>) {
-    self.free_vars_seen(out, &mut HashSet::new());
+    self.free_vars_seen(out, &mut HashSet::default());
   }
 
   fn free_vars_seen(&self, out: &mut BTreeSet<(Name, Type)>, seen: &mut HashSet<usize>) {
-    if !seen.insert(self.key()) {
+    if !self.0.free || (self.is_shared() && !seen.insert(self.key())) {
       return;
     }
     match &self.0.kind {
@@ -261,61 +324,86 @@ impl Term {
   }
 
   pub fn has_free(&self, name: &Name, ty: &Type) -> bool {
-    let mut frees = BTreeSet::new();
-    self.free_vars(&mut frees);
-    frees.contains(&(name.clone(), ty.clone()))
+    self.has_free_seen(name, ty, &mut HashSet::default())
+  }
+
+  fn has_free_seen(&self, name: &Name, ty: &Type, seen: &mut HashSet<usize>) -> bool {
+    if !self.0.free || (self.is_shared() && !seen.insert(self.key())) {
+      return false;
+    }
+    match &self.0.kind {
+      Kind::Free(n) => n == name && self.0.ty == *ty,
+      Kind::Const(_) | Kind::Bound(_) => false,
+      Kind::Comb(f, x) => f.has_free_seen(name, ty, seen) || x.has_free_seen(name, ty, seen),
+      Kind::Abs(_, _, b) => b.has_free_seen(name, ty, seen),
+    }
   }
 
   /// Every type variable occurring anywhere in the term.
   pub fn tyvars(&self, out: &mut BTreeSet<Name>) {
-    let (mut seen, mut tseen) = (HashSet::new(), HashSet::new());
-    self
-      .for_each_node_seen(&mut seen, &mut |_, ty| {
-        ty.tyvars_seen(out, &mut tseen);
-        Ok(())
-      })
-      .expect("the visitor never fails");
+    self.tyvars_seen(out, &mut HashSet::default(), &mut HashSet::default());
   }
 
-  /// Visit every distinct node once with its type: `(constant name if a constant, type)`.
-  /// For an abstraction, the binder type is visited too.
-  pub(crate) fn for_each_node(&self, f: &mut dyn FnMut(Option<&Name>, &Type) -> R<()>) -> R<()> {
-    self.for_each_node_seen(&mut HashSet::new(), f)
+  fn tyvars_seen(&self, out: &mut BTreeSet<Name>, seen: &mut HashSet<usize>, tseen: &mut HashSet<usize>) {
+    if !self.0.open || (self.is_shared() && !seen.insert(self.key())) {
+      return;
+    }
+    match &self.0.kind {
+      Kind::Free(_) | Kind::Const(_) | Kind::Bound(_) => self.0.ty.tyvars_seen(out, tseen),
+      Kind::Comb(f, x) => {
+        f.tyvars_seen(out, seen, tseen);
+        x.tyvars_seen(out, seen, tseen);
+      },
+      Kind::Abs(_, bty, b) => {
+        bty.tyvars_seen(out, tseen);
+        b.tyvars_seen(out, seen, tseen);
+      },
+    }
   }
 
-  fn for_each_node_seen(&self, seen: &mut HashSet<usize>, f: &mut dyn FnMut(Option<&Name>, &Type) -> R<()>) -> R<()> {
-    if !seen.insert(self.key()) {
+  /// Visit every node not yet known to be well-formed in `theory` with its
+  /// type: `(constant name if a constant, type)`, and each binder type. A node
+  /// is marked only after `f` accepts it and everything below it.
+  pub(crate) fn check_nodes(&self, theory: u64, f: &mut dyn FnMut(Option<&Name>, &Type) -> R<()>) -> R<()> {
+    if self.0.checked.within(theory) {
       return Ok(());
     }
     match &self.0.kind {
-      Kind::Const(n) => f(Some(n), &self.0.ty),
-      Kind::Free(_) | Kind::Bound(_) => f(None, &self.0.ty),
+      Kind::Const(n) => f(Some(n), &self.0.ty)?,
+      Kind::Free(_) | Kind::Bound(_) => f(None, &self.0.ty)?,
       Kind::Comb(g, x) => {
-        g.for_each_node_seen(seen, f)?;
-        x.for_each_node_seen(seen, f)
+        g.check_nodes(theory, f)?;
+        x.check_nodes(theory, f)?;
       },
       Kind::Abs(_, bty, b) => {
         f(None, bty)?;
-        b.for_each_node_seen(seen, f)
+        b.check_nodes(theory, f)?;
       },
     }
+    self.0.checked.set(theory);
+    Ok(())
   }
 
   /// α-comparison, remembering pairs of distinct nodes already found equal so
   /// that terms with shared subterms compare in time linear in their graph size.
   fn cmp_memo(&self, o: &Term, equal: &mut HashSet<(usize, usize)>) -> Ordering {
-    if Arc::ptr_eq(&self.0, &o.0) || equal.contains(&(self.key(), o.key())) {
+    if Arc::ptr_eq(&self.0, &o.0) {
+      return Ordering::Equal;
+    }
+    // A pair of single-owner nodes is met only once.
+    let memo = self.0.depth.min(o.0.depth) > SHALLOW && (self.is_shared() || o.is_shared());
+    if memo && equal.contains(&(self.key(), o.key())) {
       return Ordering::Equal;
     }
     let ord = match (&self.0.kind, &o.0.kind) {
-      (Kind::Free(a), Kind::Free(b)) | (Kind::Const(a), Kind::Const(b)) => a.cmp(b).then_with(|| self.0.ty.cmp(&o.0.ty)),
+      (Kind::Free(a), Kind::Free(b)) | (Kind::Const(a), Kind::Const(b)) => cmp_names(a, b).then_with(|| self.0.ty.cmp(&o.0.ty)),
       (Kind::Bound(i), Kind::Bound(j)) => i.cmp(j).then_with(|| self.0.ty.cmp(&o.0.ty)),
       (Kind::Comb(f, x), Kind::Comb(g, y)) => f.cmp_memo(g, equal).then_with(|| x.cmp_memo(y, equal)),
       // Binder hints are ignored: α-equivalent terms compare equal.
       (Kind::Abs(_, s, b), Kind::Abs(_, t, c)) => s.cmp(t).then_with(|| b.cmp_memo(c, equal)),
       (a, b) => tag(a).cmp(&tag(b)),
     };
-    if ord == Ordering::Equal {
+    if memo && ord == Ordering::Equal {
       equal.insert((self.key(), o.key()));
     }
     ord
@@ -334,7 +422,7 @@ fn tag(k: &Kind) -> u8 {
 
 impl Ord for Term {
   fn cmp(&self, o: &Self) -> Ordering {
-    self.cmp_memo(o, &mut HashSet::new())
+    self.cmp_memo(o, &mut HashSet::default())
   }
 }
 
@@ -346,11 +434,17 @@ impl PartialOrd for Term {
 
 impl PartialEq for Term {
   fn eq(&self, o: &Self) -> bool {
-    self.cmp(o) == Ordering::Equal
+    self.0.hash == o.0.hash && self.cmp(o) == Ordering::Equal
   }
 }
 
 impl Eq for Term {}
+
+impl Hash for Term {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    state.write_u64(self.0.hash);
+  }
+}
 
 impl fmt::Debug for Term {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
