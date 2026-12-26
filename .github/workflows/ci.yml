@@ -20,3 +20,30 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - name: All checks (scripts/ci.py)
         run: python3 scripts/ci.py
+
+  release-linux:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build and smoke-test the static CLI
+        run: |
+          rustup target add "$TARGET"
+          cargo build --locked --release --target "$TARGET" -p canon-cli
+          mkdir dist
+          cp "target/$TARGET/release/canon" LICENSE dist/
+          printf '%s\n' "$GITHUB_SHA" > dist/canon.rev
+          dist/canon check --all --json examples/follows.cn > result.json
+          python3 -c 'import json; r = json.load(open("result.json")); assert r["ok"] and r["report"] and r["goals"][0]["consistency"] == "consistent"'
+          (cd dist && sha256sum canon > canon.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canon-linux-x86_64-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 90
