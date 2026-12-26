@@ -34,6 +34,22 @@ Citizen  does not follow  Dana is a citizen.   ✗ expected to follow (clm)
 vote.cn: some expectations failed.
 ```
 
+## Download the Linux CLI
+
+For x86-64 Linux, open a successful [CI run](https://github.com/cxnmai/canon/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
+for the desired commit on `main`. Download the artifact named
+`canon-linux-x86_64-<commit>` and unzip it. Check that `canon.rev` matches
+the full commit you selected, then run these commands inside the directory.
+
+```sh
+sha256sum -c canon.sha256
+chmod +x canon
+./canon docs start
+```
+
+The static musl binary needs no Rust installation. Artifacts expire after
+90 days. Use a source build for older commits or other platforms.
+
 ## Build from source
 
 Canon is written in Rust. Install Rust with [rustup](https://rustup.rs); the repository pins the stable toolchain, so `cargo` picks the right version.
