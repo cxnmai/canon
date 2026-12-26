@@ -586,3 +586,17 @@ fn distinct_prepares_only_needed_arities() {
     panic!("{e}");
   }
 }
+
+#[test]
+fn repeating_a_large_count_uses_the_premise_encoding() {
+  let (ok, out) = run(
+    "'a -> bool p: works\nprem Cap: count x. (p x) <= 13\nclm Copy: count y. (p y) <= 13\n",
+    false,
+  );
+  assert!(ok && out.contains("proved"), "{out}");
+  let (ok, out) = run(
+    "'a -> bool p: works\nq: rain\nprem Cap: count x. (p x) <= 1\nprem Q: q\nrfte Other from Q: count y. (p y) <= 1\n",
+    false,
+  );
+  assert!(ok && out.contains("does not follow"), "{out}");
+}

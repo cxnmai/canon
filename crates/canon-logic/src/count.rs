@@ -194,6 +194,16 @@ impl Logic {
     Ok(())
   }
 
+  /// A stand-alone goal repeating an assumed count can use its exact
+  /// definition. Otherwise the prover has to establish the equivalence
+  /// of two different quantified encodings just to use the assumption.
+  pub fn repeats_count(&self, goal: &Term, premises: &[Term]) -> bool {
+    let Some((op, p, k)) = claim(goal) else { return false };
+    premises
+      .iter()
+      .any(|t| self.dest_count(t) == Some((op, k, p)))
+  }
+
   /// `t` with each comparison of a count as its definition applied to the
   /// property. A count anywhere else is an error.
   pub fn count(&mut self, t: &Term, side: Side) -> R<Term> {

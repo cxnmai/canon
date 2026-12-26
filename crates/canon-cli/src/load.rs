@@ -1801,6 +1801,7 @@ pub fn load_in(src: &str, dir: &Path, open: &[PathBuf]) -> Result<Loaded, String
         _ => None,
       })
       .collect();
+    let unrestricted_goal = counting && matches!(&stmt, Stmt::Goal { from: None, .. });
     let bool_body = |l: &mut Logic, frees: &[(String, Type)], body: &str, what: &str, side: Side| {
       let (formula, source) = split_source(body, n)?;
       let t = l
@@ -1836,6 +1837,11 @@ pub fn load_in(src: &str, dir: &Path, open: &[PathBuf]) -> Result<Loaded, String
           ));
         }
       }
+      let side = if unrestricted_goal && l.repeats_count(&t, &above) {
+        Side::Assumed
+      } else {
+        side
+      };
       let t = l
         .count(&t, side)
         .map_err(|e| format!("line {n}: {}", formula_error(e)))?;
