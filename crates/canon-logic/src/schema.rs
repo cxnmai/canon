@@ -87,9 +87,7 @@ pub(crate) struct Question(Vec<Term>, Term);
 
 impl PartialEq for Question {
   fn eq(&self, other: &Self) -> bool {
-    self.0.len() == other.0.len()
-      && self.1.same_spelling(&other.1)
-      && self.0.iter().zip(&other.0).all(|(a, b)| a.same_spelling(b))
+    self.0.len() == other.0.len() && self.1.same_spelling(&other.1) && self.0.iter().zip(&other.0).all(|(a, b)| a.same_spelling(b))
   }
 }
 

@@ -386,7 +386,10 @@ impl Term {
 
   /// Structural equality including binder hints, for caches that preserve spelling.
   pub fn same_spelling(&self, other: &Term) -> bool {
-    self.0.hash == other.0.hash && self.cmp_memo::<true>(other, &mut HashSet::default()).is_eq()
+    self.0.hash == other.0.hash
+      && self
+        .cmp_memo::<true>(other, &mut HashSet::default())
+        .is_eq()
   }
 
   /// Structural comparison, remembering pairs of distinct nodes already found equal so
@@ -403,7 +406,9 @@ impl Term {
     let ord = match (&self.0.kind, &o.0.kind) {
       (Kind::Free(a), Kind::Free(b)) | (Kind::Const(a), Kind::Const(b)) => cmp_names(a, b).then_with(|| self.0.ty.cmp(&o.0.ty)),
       (Kind::Bound(i), Kind::Bound(j)) => i.cmp(j).then_with(|| self.0.ty.cmp(&o.0.ty)),
-      (Kind::Comb(f, x), Kind::Comb(g, y)) => f.cmp_memo::<HINTS>(g, equal).then_with(|| x.cmp_memo::<HINTS>(y, equal)),
+      (Kind::Comb(f, x), Kind::Comb(g, y)) => f
+        .cmp_memo::<HINTS>(g, equal)
+        .then_with(|| x.cmp_memo::<HINTS>(y, equal)),
       (Kind::Abs(a, ..), Kind::Abs(b, ..)) if HINTS && a != b => cmp_names(a, b),
       (Kind::Abs(_, s, b), Kind::Abs(_, t, c)) => s.cmp(t).then_with(|| b.cmp_memo::<HINTS>(c, equal)),
       (a, b) => tag(a).cmp(&tag(b)),
