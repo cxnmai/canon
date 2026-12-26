@@ -291,7 +291,7 @@ fn a_group_is_narrower_when_the_premises_say_so() {
 #[test]
 fn json_has_every_goal_and_escapes_text() {
   let mut f = load("rain: it \"rains\" \\ pours\nwet: wet\nprem R: rain\nclm C: wet\nclm D: rain\n").unwrap();
-  let (ok, out) = json::check(&mut f, "a \"b\".cn", &[]).unwrap();
+  let (ok, out) = json::check(&mut f, "a \"b\".cn", &[], Flags::default()).unwrap();
   assert!(!ok);
   for part in [
     r#""file": "a \"b\".cn""#,
@@ -536,4 +536,26 @@ fn diff_tracks_changed_conditions_and_confidence_through_earlier_claims() {
     assert!(diff::diff(&version(old), &version(&new), crate::style::Style::default(), &mut out).unwrap());
     assert!(out.contains(expected), "{out}");
   }
+}
+
+#[test]
+fn combined_output_includes_the_plain_report_even_on_failure() {
+  use crate::{Command, run, style::Style};
+  let check = |flags| run(Command::Check(flags), "a.cn", "rain: it \"rains\"\nclm C: rain\n", Style::PLAIN);
+  let plain = check(Flags::all());
+  let combined = check(Flags { json: true, ..Flags::all() });
+  let json = check(Flags {
+    json: true,
+    ..Flags::default()
+  });
+  assert_eq!(plain.code, 1);
+  assert_eq!(combined.code, plain.code);
+  assert!(!json.stdout.contains("\"report\""));
+  let expected = json.stdout.strip_suffix("\n}\n").unwrap();
+  let escaped = plain
+    .stdout
+    .replace('\\', "\\\\")
+    .replace('"', "\\\"")
+    .replace('\n', "\\n");
+  assert_eq!(combined.stdout, format!("{expected},\n  \"report\": \"{escaped}\"\n}}\n"));
 }

@@ -235,6 +235,10 @@ rests on and the counterexample. The exit status is the same, and a file
 that does not load gives an object with an `error`. The format is marked
 `unstable`: it may change while Canon is young.
 
+Use `canon check --all --json FILE` to get both formats in one pass. The
+extra `report` field contains the uncoloured output of `canon check --all`,
+including its final newline. Input errors still return the error object.
+
 ## What a revision changed
 
 `canon diff OLD NEW` compares two versions of an argument. It matches lines
