@@ -96,16 +96,22 @@ pub fn rows(f: &mut Loaded, flags: Flags, only: Option<&str>) -> Result<Vec<(usi
 /// Check every goal of `f`; print one row each, plus the parts `flags` ask
 /// for. Returns whether every expectation held.
 pub fn check(f: &mut Loaded, flags: Flags, out: &mut String) -> Result<bool, String> {
-  let rows: Vec<Row> = rows(f, flags, None)?.into_iter().map(|(_, r)| r).collect();
-  let head_w = rows.iter().map(|r| r.head.len()).max().unwrap_or(0);
+  let rows = rows(f, flags, None)?;
+  render(&rows, flags, out);
+  Ok(rows.iter().all(|(_, r)| r.failed.is_none()))
+}
+
+/// Render already checked rows so JSON can include the same evidence.
+pub fn render(rows: &[(usize, Row)], flags: Flags, out: &mut String) {
+  let head_w = rows.iter().map(|(_, r)| r.head.len()).max().unwrap_or(0);
   let verdict_w = rows
     .iter()
-    .map(|r| r.verdict.len() + r.sure.len())
+    .map(|(_, r)| r.verdict.len() + r.sure.len())
     .max()
     .unwrap_or(0);
   let labelled = flags.count() > 1;
   let st = flags.style;
-  for r in &rows {
+  for (_, r) in rows {
     let mark = match &r.failed {
       Some(want) => format!("   {}", st.paint(&format!("✗ {want}"), Paint::Fail)),
       None => String::new(),
@@ -141,5 +147,4 @@ pub fn check(f: &mut Loaded, flags: Flags, out: &mut String) -> Result<bool, Str
       writeln!(out).ok();
     }
   }
-  Ok(rows.iter().all(|r| r.failed.is_none()))
 }

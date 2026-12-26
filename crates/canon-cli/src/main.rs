@@ -142,8 +142,8 @@ pub fn run(cmd: Command, path: &str, src: &str, style: Style) -> Run {
       },
       Err(e) => fail(stdout, e),
     },
-    Command::Check(_) if as_json => {
-      let done = lint::lint(&mut f).and_then(|found| json::check(&mut f, path, &found));
+    Command::Check(flags) if as_json => {
+      let done = lint::lint(&mut f).and_then(|found| json::check(&mut f, path, &found, flags));
       let (code, stdout) = match done {
         Ok((ok, text)) => (u8::from(!ok), text),
         Err(e) => (2, json::error(path, &e)),
@@ -160,28 +160,33 @@ pub fn run(cmd: Command, path: &str, src: &str, style: Style) -> Run {
         Ok(ok) => ok,
         Err(e) => return fail(stdout, e),
       };
-      match lint::lint(&mut f) {
-        Ok(found) if !found.is_empty() => {
-          let n = style.paint(&format!("{} warning{}", found.len(), plural(found.len())), Paint::Warn);
-          let cmd = style.paint(&format!("canon lint {path}"), Paint::Code);
-          stdout.push_str(&format!("{n}: run `{cmd}`.\n"));
-        },
-        Ok(_) => {},
+      let found = match lint::lint(&mut f) {
+        Ok(found) => found,
         Err(e) => return fail(stdout, e),
-      }
-      let (code, verdict) = if ok {
-        (0, style.paint("all expectations met", Paint::Pass))
-      } else {
-        (1, style.paint("some expectations failed", Paint::Fail))
       };
-      stdout.push_str(&format!("{}: {verdict}.\n", style.paint(path, Paint::Dim)));
+      finish(&mut stdout, path, style, found.len(), ok);
       Run {
-        code,
+        code: u8::from(!ok),
         stdout,
         stderr: String::new(),
       }
     },
   }
+}
+
+fn finish(out: &mut String, path: &str, style: Style, warnings: usize, ok: bool) {
+  if warnings > 0 {
+    let plural = if warnings == 1 { "" } else { "s" };
+    let n = style.paint(&format!("{warnings} warning{plural}"), Paint::Warn);
+    let cmd = style.paint(&format!("canon lint {path}"), Paint::Code);
+    out.push_str(&format!("{n}: run `{cmd}`.\n"));
+  }
+  let verdict = if ok {
+    style.paint("all expectations met", Paint::Pass)
+  } else {
+    style.paint("some expectations failed", Paint::Fail)
+  };
+  out.push_str(&format!("{}: {verdict}.\n", style.paint(path, Paint::Dim)));
 }
 
 /// A lint finding with its `line N:` prefix dim; findings without one are unchanged.

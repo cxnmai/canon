@@ -251,6 +251,12 @@ impl Logic {
     if crate::finite::is_value(self, t) {
       return Ok(thy.refl(t)?);
     }
+    self.values.get(t, || self.compute(t))
+  }
+
+  /// `eval` of a term that is not a value yet.
+  fn compute(&self, t: &Term) -> R<Thm> {
+    let thy = &self.thy;
     if self.nums.is_some()
       && let Some(th) = self.eval_num(t)?
     {

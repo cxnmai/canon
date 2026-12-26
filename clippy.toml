@@ -1,0 +1,3 @@
+# Types and terms remember the theory they were last found well-formed in.
+# That mark takes no part in `Eq`, `Ord` or `Hash`, so they are sound keys.
+ignore-interior-mutability = ["canon_kernel::types::Checked", "canon_kernel::Type", "canon_kernel::Term"]

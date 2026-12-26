@@ -309,6 +309,7 @@ impl Logic {
   /// `given` (inside a chance, loosest of all) and percentages. Builds
   /// numbers first.
   pub fn add_chances(&mut self) -> R<()> {
+    self.forget();
     if self.thy.const_type(CHANCE).is_some() {
       return Ok(());
     }
@@ -375,6 +376,7 @@ impl Logic {
   /// are the ones that may state values), and return the built-in premise:
   /// every group's total weight is positive.
   pub fn set_chances(&mut self, stmts: &[&Term], premises: &[&Term]) -> R<Term> {
+    self.forget();
     let mut per: Vec<Vec<Term>> = Vec::new();
     let mut events: Vec<Vec<Term>> = Vec::new();
     let mut all: Vec<Term> = Vec::new();
@@ -484,6 +486,7 @@ impl Logic {
       pins: Vec::new(),
       guarded: Vec::new(),
     }));
+    self.forget();
     self.derive_pins(stmts, premises);
     let n = self.chances().expect("just set").groups.len();
     let mut total: Option<Term> = None;
@@ -580,6 +583,7 @@ impl Logic {
   /// claim (`claim`) also says the pinned values it relies on hold; a
   /// premise only says it holds when they do.
   pub fn elaborate(&mut self, t: &Term, claim: bool) -> R<Term> {
+    self.forget();
     if !uses(t) {
       return Ok(t.clone());
     }
@@ -632,6 +636,7 @@ impl Logic {
         c.surface.push((x, y));
       }
     }
+    self.forget();
     Ok(whole)
   }
 
@@ -1049,6 +1054,7 @@ impl Logic {
       }
     }
     self.chances.as_deref_mut().expect("just set").pins = pins;
+    self.forget();
   }
 
   /// The value of `num / den` in group `group` when every weighting that

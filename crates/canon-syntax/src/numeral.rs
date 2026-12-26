@@ -23,40 +23,57 @@ pub fn numeral_big(thy: &Theory, v: &BigUint) -> Option<Term> {
   Some(t)
 }
 
+/// The digit a `num_bit0` or `num_bit1` application puts lowest, and the rest.
+fn digit(t: &Term) -> Option<(bool, &Term)> {
+  let (f, rest) = t.dest_comb()?;
+  match f.view() {
+    View::Const(c, _) if &**c == "num_bit0" => Some((false, rest)),
+    View::Const(c, _) if &**c == "num_bit1" => Some((true, rest)),
+    _ => None,
+  }
+}
+
 /// The value of `t` if it is a canonical numeral that fits in `u128`.
 pub fn numeral_value(t: &Term) -> Option<u128> {
-  u128::try_from(numeral_value_big(t)?).ok()
+  let (mut t, mut v, mut top, mut n) = (t, 0u128, true, 0);
+  while let Some((one, rest)) = digit(t) {
+    if n == u128::BITS {
+      return None;
+    }
+    v |= u128::from(one) << n;
+    (t, top, n) = (rest, one, n + 1);
+  }
+  // Canonical: the leading (innermost) bit is 1.
+  let zero = matches!(t.view(), View::Const(c, _) if &**c == "num_zero");
+  (zero && top).then_some(v)
+}
+
+/// Whether `t` is a canonical numeral, of any size.
+pub fn is_numeral(t: &Term) -> bool {
+  let (mut t, mut top) = (t, true);
+  while let Some((one, rest)) = digit(t) {
+    (t, top) = (rest, one);
+  }
+  top && matches!(t.view(), View::Const(c, _) if &**c == "num_zero")
 }
 
 /// The value of `t` if it is a canonical numeral, of any size.
 pub fn numeral_value_big(t: &Term) -> Option<BigUint> {
-  let mut bits = Vec::new();
-  let mut t = t;
-  loop {
-    match t.view() {
-      View::Const(c, _) if &**c == "num_zero" => break,
-      View::Comb(f, x) => {
-        let View::Const(c, _) = f.view() else { return None };
-        match &**c {
-          "num_bit0" => bits.push(false),
-          "num_bit1" => bits.push(true),
-          _ => return None,
-        }
-        t = x;
-      },
-      _ => return None,
-    }
+  if let Some(v) = numeral_value(t) {
+    return Some(v.into());
   }
-  // Canonical: the leading (innermost) bit is 1.
-  if bits.last() == Some(&false) {
+  if !is_numeral(t) {
     return None;
   }
+  let mut bits = Vec::new();
+  let mut t = t;
+  while let Some((one, rest)) = digit(t) {
+    bits.push(one);
+    t = rest;
+  }
   let mut v = BigUint::default();
-  for &b in bits.iter().rev() {
-    v <<= 1;
-    if b {
-      v |= BigUint::from(1u8);
-    }
+  for (i, one) in (0u64..).zip(bits) {
+    v.set_bit(i, one);
   }
   Some(v)
 }

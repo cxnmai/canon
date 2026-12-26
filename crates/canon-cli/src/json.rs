@@ -35,26 +35,40 @@ pub fn error(path: &str, message: &str) -> String {
 }
 
 /// Every goal of `f`, and whether all of them met their expectations.
-pub fn check(f: &mut Loaded, path: &str, warnings: &[String]) -> Result<(bool, String), String> {
-  let flags = Flags {
-    why: true,
-    ..Flags::default()
+pub fn check(f: &mut Loaded, path: &str, warnings: &[String], requested: Flags) -> Result<(bool, String), String> {
+  let include_report = requested.why && requested.fix && requested.proof && requested.questions;
+  let flags = if include_report {
+    Flags::all()
+  } else {
+    Flags {
+      why: true,
+      ..Flags::default()
+    }
   };
+  let checked = rows(f, flags, None)?;
   let mut goals = Vec::new();
   let mut ok = true;
-  for (i, row) in rows(f, flags, None)? {
+  for (i, row) in &checked {
     ok &= row.failed.is_none();
-    goals.push(goal(f, i, &row));
+    goals.push(goal(f, *i, row));
   }
   let goals = if goals.is_empty() {
     String::new()
   } else {
     format!("\n    {}\n  ", goals.join(",\n    "))
   };
+  let report = if include_report {
+    let mut plain = String::new();
+    crate::check::render(&checked, flags, &mut plain);
+    crate::finish(&mut plain, path, flags.style, warnings.len(), ok);
+    format!(",\n  \"report\": {}", text(&plain))
+  } else {
+    String::new()
+  };
   Ok((
     ok,
     format!(
-      "{{\n  \"format\": \"unstable\",\n  \"file\": {},\n  \"ok\": {ok},\n  \"goals\": [{goals}],\n  \"warnings\": {}\n}}\n",
+      "{{\n  \"format\": \"unstable\",\n  \"file\": {},\n  \"ok\": {ok},\n  \"goals\": [{goals}],\n  \"warnings\": {}{report}\n}}\n",
       text(path),
       list(warnings)
     ),

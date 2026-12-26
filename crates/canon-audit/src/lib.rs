@@ -636,6 +636,27 @@ impl Ground {
     Some(self.number(out))
   }
 
+  /// `op` on two numbers. Most are known outright: only the rest go by cases.
+  fn arithmetic(&mut self, x: &Sym, y: &Sym, op: impl Fn(u128, u128) -> Option<u128>) -> Result<Sym, Stop> {
+    let done = match (x, y) {
+      (Sym::N(x), Sym::N(y)) => op(*x, *y).map(Sym::N),
+      _ => {
+        let (x, y) = cases(x).zip(cases(y)).ok_or(Stop::Unsupported)?;
+        self.number_op(&x, &y, op)
+      },
+    };
+    done.ok_or(Stop::Unsupported)
+  }
+
+  /// Whether two numbers are related by `rel`.
+  fn comparison(&mut self, x: &Sym, y: &Sym, rel: impl Fn(u128, u128) -> bool) -> Result<Sym, Stop> {
+    if let (Sym::N(x), Sym::N(y)) = (x, y) {
+      return Ok(Sym::B(if rel(*x, *y) { G::T } else { G::F }));
+    }
+    let (x, y) = cases(x).zip(cases(y)).ok_or(Stop::Unsupported)?;
+    Ok(Sym::B(self.cmp_cases(&x, &y, rel)))
+  }
+
   /// `vs[i]` for the index `i` that is true in the one-hot `idx`.
   fn select(&mut self, idx: &[G], vs: &[Sym]) -> Result<Sym, Stop> {
     if idx.len() != vs.len() || vs.is_empty() {
@@ -802,6 +823,9 @@ impl Model<'_> {
         Ok(Sym::F(out))
       },
       View::Comb(..) => {
+        if let Some(v) = self.l.numeral_value(t) {
+          return Ok(Sym::N(v));
+        }
         let mut args = Vec::new();
         let mut head = t;
         while let Some((f, x)) = head.dest_comb() {
@@ -831,25 +855,25 @@ impl Model<'_> {
               Ok(Sym::B(g.eq(&x, &y)?))
             },
             (op @ ("num_bit0" | "num_bit1" | "num_suc"), [a]) => {
-              let x = self.cases_of(g, a, env)?;
+              let x = self.ground(g, a, env)?;
               let f = |x: u128, _y: u128| match op {
                 "num_bit0" => x.checked_mul(2),
                 "num_bit1" => x.checked_mul(2).and_then(|y| y.checked_add(1)),
                 _ => x.checked_add(1),
               };
-              g.number_op(&x, &[(G::T, 0)], f).ok_or(Stop::Unsupported)
+              g.arithmetic(&x, &Sym::N(0), f)
             },
             (op @ ("num_add" | "num_mul" | "num_lt" | "num_le"), [a, c]) => {
-              let (x, y) = (self.cases_of(g, a, env)?, self.cases_of(g, c, env)?);
+              let x = self.ground(g, a, env)?;
+              if !matches!(x, Sym::N(_) | Sym::NC(_)) {
+                return Err(Stop::Unsupported);
+              }
+              let y = self.ground(g, c, env)?;
               match op {
-                "num_add" => g
-                  .number_op(&x, &y, u128::checked_add)
-                  .ok_or(Stop::Unsupported),
-                "num_mul" => g
-                  .number_op(&x, &y, u128::checked_mul)
-                  .ok_or(Stop::Unsupported),
-                "num_lt" => Ok(Sym::B(g.cmp_cases(&x, &y, |p, q| p < q))),
-                _ => Ok(Sym::B(g.cmp_cases(&x, &y, |p, q| p <= q))),
+                "num_add" => g.arithmetic(&x, &y, u128::checked_add),
+                "num_mul" => g.arithmetic(&x, &y, u128::checked_mul),
+                "num_lt" => g.comparison(&x, &y, |p, q| p < q),
+                _ => g.comparison(&x, &y, |p, q| p <= q),
               }
             },
             // Endlessly many numbers: tried at a few here, and settled by
@@ -906,11 +930,6 @@ impl Model<'_> {
         Ok(f)
       },
     }
-  }
-
-  /// A number-valued term's value by cases.
-  fn cases_of(&self, g: &mut Ground, t: &Term, env: &mut Vec<(Term, Sym)>) -> Result<Vec<(G, u128)>, Stop> {
-    cases(&self.ground(g, t, env)?).ok_or(Stop::Unsupported)
   }
 
   /// A number-valued term's value.

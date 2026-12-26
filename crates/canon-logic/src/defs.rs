@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 impl Logic {
   /// Define `name` as the closed term `rhs`. Returns `⊢ name = rhs`.
   pub fn define(&mut self, name: &str, rhs: &Term) -> R<Thm> {
+    self.forget();
     let th = self.thy.new_basic_definition(name, rhs)?;
     self.user_defs.insert(name.to_string(), th.clone());
     Ok(th)

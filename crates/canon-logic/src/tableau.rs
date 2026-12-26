@@ -21,9 +21,10 @@
 //! latest first (its variable occurs in nothing earlier).
 
 use crate::auto::{Atoms, Lemma, LemmaKind, Prop, encode, ground_terms};
+use crate::schema::FastMap;
 use crate::{Logic, LogicError, R};
 use canon_kernel::{Term, Thm, Type, View};
-use std::collections::BTreeMap;
+use std::rc::Rc;
 
 /// Rounds of instantiation: each uses the things the ones before introduced.
 const ROUNDS: usize = 4;
@@ -66,7 +67,7 @@ struct Entry {
 }
 
 /// The facts known on a branch: per atom, whether it holds, and the proof.
-type Known = BTreeMap<Term, (bool, Thm)>;
+type Known = FastMap<Term, (bool, Rc<Thm>)>;
 
 /// Number comparisons, and the literals over them that exclude each other
 /// (from the round before: often the comparisons have not changed).
@@ -256,7 +257,7 @@ impl Logic {
       entries
         .iter()
         .map(|e| e.term.clone())
-        .collect::<std::collections::BTreeSet<Term>>()
+        .collect::<std::collections::HashSet<Term>>()
     };
     let mut have = 0;
     for _ in 0..3 {
@@ -486,7 +487,7 @@ impl Logic {
   /// `Γ ⊢ F` from theorems that contradict each other propositionally;
   /// `None` if they do not, or if it takes more than `MAX_SPLITS` case splits.
   pub(crate) fn contradiction(&self, ths: Vec<Thm>) -> R<Option<Thm>> {
-    self.refute_all(ths, Known::new(), &mut { MAX_SPLITS })
+    self.refute_all(ths, Known::default(), &mut { MAX_SPLITS })
   }
 
   /// `contradiction` given what is `known`, by case splits with unit propagation; `None` when `splits` runs out (or
@@ -502,11 +503,11 @@ impl Logic {
           Parts::Fact(a, holds) => match known.get(&a) {
             Some((h, _)) if *h == holds => {},
             Some((_, other)) => {
-              let (yes, no) = if holds { (&th, other) } else { (other, &th) };
+              let (yes, no) = if holds { (&th, &**other) } else { (&**other, &th) };
               return Ok(Some(self.mp(&self.not_elim(no)?, yes)?));
             },
             None => {
-              known.insert(a, (holds, th));
+              known.insert(a, (holds, Rc::new(th)));
             },
           },
           Parts::Either(..) => open.push(th),
@@ -611,33 +612,33 @@ impl Logic {
         return Ok(Parts::All(vec![ab, ba]));
       },
       Some(("not", Some(inner), _)) => {
-        let refute = self.not_elim(th)?; // Γ ⊢ inner => F
+        let refute = || self.not_elim(th); // Γ ⊢ inner => F
         return Ok(match connective(inner) {
-          Some(("T", ..)) => Parts::Falsum(self.mp(&refute, self.truth())?),
+          Some(("T", ..)) => Parts::Falsum(self.mp(&refute()?, self.truth())?),
           Some(("F", ..)) => Parts::Nothing,
           Some(("not", Some(a), _)) => {
-            let f = self.mp(&refute, &thy.assume(&not(a)?)?)?;
+            let f = self.mp(&refute()?, &thy.assume(&not(a)?)?)?;
             Parts::All(vec![self.ccontr(a, &f)?])
           },
           Some(("and", Some(a), Some(b))) => Parts::Either(not(a)?, not(b)?),
           Some(("or", Some(a), Some(b))) => {
-            let na = self.mp(&refute, &self.disj1(&thy.assume(a)?, b)?)?;
-            let nb = self.mp(&refute, &self.disj2(a, &thy.assume(b)?)?)?;
+            let na = self.mp(&refute()?, &self.disj1(&thy.assume(a)?, b)?)?;
+            let nb = self.mp(&refute()?, &self.disj2(a, &thy.assume(b)?)?)?;
             Parts::All(vec![self.not_intro(&self.disch(a, &na)?)?, self.not_intro(&self.disch(b, &nb)?)?])
           },
           Some(("imp", Some(a), Some(b))) => {
-            let nb = self.mp(&refute, &self.disch(a, &thy.assume(b)?)?)?;
+            let nb = self.mp(&refute()?, &self.disch(a, &thy.assume(b)?)?)?;
             let absurd = self.mp(&self.not_elim(&thy.assume(&not(a)?)?)?, &thy.assume(a)?)?;
-            let pa = self.mp(&refute, &self.disch(a, &self.contr(b, &absurd)?)?)?;
+            let pa = self.mp(&refute()?, &self.disch(a, &self.contr(b, &absurd)?)?)?;
             Parts::All(vec![self.ccontr(a, &pa)?, self.not_intro(&self.disch(b, &nb)?)?])
           },
           Some(("=", Some(a), Some(b))) => {
             // Exactly one of them: given a, not b; given not a, b.
             let same = thy.deduct_antisym(&thy.assume(a)?, &thy.assume(b)?)?; // {a, b} ⊢ a = b
-            let nb = self.not_intro(&self.disch(b, &self.mp(&refute, &same)?)?)?;
+            let nb = self.not_intro(&self.disch(b, &self.mp(&refute()?, &same)?)?)?;
             let (na, nb_t) = (thy.assume(&not(a)?)?, not(b)?);
             let same = thy.trans(&self.eqf_intro(&na)?, &self.sym(&self.eqf_intro(&thy.assume(&nb_t)?)?)?)?;
-            let pb = self.ccontr(b, &self.mp(&refute, &same)?)?;
+            let pb = self.ccontr(b, &self.mp(&refute()?, &same)?)?;
             Parts::All(vec![self.disch(a, &nb)?, self.disch(&not(a)?, &pb)?])
           },
           _ => Parts::Fact(inner.clone(), false),
