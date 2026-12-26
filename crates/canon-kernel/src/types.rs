@@ -1,8 +1,8 @@
 //! HOL types: type variables and applications of declared type operators.
-//! Every `Type` value is at most `MAX_DEPTH` deep (constructors refuse deeper),
+//! Constructors reject types beyond the current thread’s depth guard,
 //! so recursion over types, including `Drop`, is bounded.
 
-use crate::{KernelError, MAX_DEPTH};
+use crate::{KernelError, max_depth};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -123,7 +123,7 @@ impl Type {
 
   fn app_named(op: Name, args: Vec<Type>) -> Result<Type, KernelError> {
     let depth = args.iter().map(|a| a.0.depth).max().unwrap_or(0) + 1;
-    if depth > MAX_DEPTH {
+    if depth > max_depth() {
       return Err(KernelError::TooDeep);
     }
     Ok(Type::node(TypeKind::App(op, args), depth))

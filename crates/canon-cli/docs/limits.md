@@ -45,6 +45,19 @@ exponential time or exhaust memory. Try one change at a time.
 Changing a budget never supplies a missing proof. Unsuccessful model search
 can leave consistency unknown even with all samples tried.
 
+### Deep syntax
+
+`canon --budget depth=4096 read FILE` gives the whole command a larger
+worker stack. The default kernel guard is 2000 levels, counting types.
+The parser permits at least 2500 levels including redundant parentheses.
+Both guards follow the requested depth above those defaults. The setting
+must be at least 2000 and below the maximum unsigned 32-bit integer.
+
+The worker reserves 32 KiB of virtual stack per requested level. This is
+headroom for recursive operations, not a guarantee about platform stack
+usage. Address space or thread limits can prevent startup. Raise depth
+only as needed. The setting cannot disable the recursion guard.
+
 ## What you cannot say
 
 ### Chances inside `every` and `some`

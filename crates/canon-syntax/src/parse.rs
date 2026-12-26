@@ -292,7 +292,7 @@ enum Stop {
 }
 
 /// Parser recursion bound: deeply nested input fails cleanly instead of
-/// overflowing the stack. The kernel's own bound (`MAX_DEPTH`) is lower anyway.
+/// overflowing the stack. A larger checker stack can raise this default.
 const MAX_NEST: u32 = 2500;
 
 impl<'a> Parser<'a> {
@@ -306,7 +306,7 @@ impl<'a> Parser<'a> {
 
   fn enter(&mut self) -> R<()> {
     self.nest += 1;
-    if self.nest > MAX_NEST {
+    if self.nest > MAX_NEST.max(canon_kernel::max_depth()) {
       return self.err("input is nested too deeply");
     }
     Ok(())
