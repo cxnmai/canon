@@ -3,7 +3,7 @@
 use crate::check::Row;
 use crate::deductive::Lemma;
 use crate::lint::{contradict, contradiction};
-use crate::load::{Expect, Loaded, MAX_COMBINATIONS, applied, combinations};
+use crate::load::{Expect, Loaded, MAX_COMBINATIONS, applied, combinations, is_builtin};
 use canon_audit::{Outcome, Premise, consistency};
 use canon_logic::Logic;
 
@@ -34,7 +34,12 @@ pub struct Finding {
 
 fn inspect(l: &mut Logic, premises: &[Premise], standalone: bool) -> Result<Finding, String> {
   let labels = if standalone {
-    premises.iter().map(|p| p.label.clone()).collect()
+    // Built-in premises are Canon's own, not lines the file states.
+    premises
+      .iter()
+      .filter(|p| !is_builtin(l, &p.label))
+      .map(|p| p.label.clone())
+      .collect()
   } else {
     vec![]
   };

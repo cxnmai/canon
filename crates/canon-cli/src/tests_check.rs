@@ -233,6 +233,16 @@ fn no_goals_checks_each_reading_without_inventing_a_claim() {
 }
 
 #[test]
+fn premise_checks_name_only_the_premises_the_file_states() {
+  let duty = "'person dana: Dana\n'person -> bool pays: pays\nprem Go: ought pays dana\n";
+  let chance = "p: rain\nprem Go: chance (p) = 60%\n";
+  for src in [duty, chance] {
+    let out = json_check(src, 0);
+    assert!(out.contains("{\"premises\": [\"Go\"], \"consistency\": \"consistent\""), "{out}");
+  }
+}
+
+#[test]
 fn failing_to_find_a_model_does_not_disprove_a_deduction() {
   let src = "'person a: A\n'person b: B\n'person c: C\n'person d: D\nprem Apart: distinct a b c d\n";
   let only = json_check(src, 1);
