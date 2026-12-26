@@ -258,3 +258,24 @@ chances-2 after 225.0 207.7 244.3
 numbers-4 before 1772.0 1998.2 1776.8
 numbers-4 after 263.0 154.1 189.2
 ```
+
+## Limit inventory and boundary probes
+
+Run `python3 benchmarks/limits.py` for a source index of candidate constants and inline cutoffs. This lexical scan includes incidental numbers and misses computed limits. Review changes against the following map of the initial implementation at 410d59e. Numbers here describe that baseline.
+
+| Area | Source under crates | Pressure and effect |
+| --- | --- | --- |
+| Safety | canon-kernel term/type depth 2000, canon-syntax parser nesting 2500 | Recursion and stack. Keep guards until traversal is iterative. |
+| Representation | canon-syntax percent 30 digits, canon-logic arithmetic and chance | Fixed-width intermediates. Reject overflow or abandon a tactic. Wider search cannot fix it. |
+| Expansion | canon-logic count 12 and distinct 26 | Pairwise comparisons grow quadratically. Charge generated work before constructing terms. |
+| Event grouping | canon-logic chance 12 atoms, 32 cases, 400 terms | Full truth tables are exponential. Only distinguishable cases need weights. |
+| Input alternatives | canon-cli load 16 reading combinations, 64 automatic and 1024 explicit instances | Combinatorial expansion. Preserve coverage of all required readings. |
+| Models | canon-cli main and deductive domains 3 and 5, apart 8. canon-audit lib 2²² ground variables, 3000 on wider searches, binder top 60, 4096 number samples | Incomplete search. Failure to certify a model leaves consistency open. |
+| Arithmetic | canon-logic linear 3000 rows and 60000 combinations, arith multiplication cost and instances, over_numbers depth 6 | Elimination, proof growth and instantiation. Prefer solving before sampling. |
+| Deduction | canon-logic auto, tableau, intuit, rewrite and count | Truth tables, branch splits, depth, fuel and witness enumeration. An exhausted tactic can yield to another. |
+| Analysis | canon-audit supports and canon-argue 32 calls each, bridges 400 candidates, canon-cli bounds, diff, lint | Optional findings may be incomplete even when a verdict is certified. |
+| Performance | canon-logic schema cache, arith remembered values, linear subsumption, kernel shallow types | Cache sizes and algorithm switches are separate from user input constraints. |
+
+Run `python3 benchmarks/limits.py target/release/canon` for one JSON record per probe. Add `--strict` to require every probe to pass. Compare the same build profile on the same machine. Timings include process startup. The balance cases require a certified model. Other probes measure loading and rendering only, so passing does not imply tractable proof search.
+
+At 410d59e only balance 4, count 12, distinct 26 and event 12 passed. Larger balances returned unknown and the other seven inputs failed to load. Keep these failure modes separate from logical refutations.
