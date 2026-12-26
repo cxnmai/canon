@@ -1253,7 +1253,12 @@ impl Logic {
       .ok()
       .and_then(|n| 1usize.checked_shl(n));
     let all = combinations.filter(|&n| n <= crate::budget::get().chance_ways);
-    let extremes = if all.is_some() { Vec::new() } else { vec![0, usize::MAX] };
+    let extremes = if all.is_some() {
+      // Both extremes are already in the complete enumeration.
+      Vec::new()
+    } else {
+      vec![0, usize::MAX]
+    };
     let ways = (0..all.unwrap_or(0)).chain(extremes);
     let mut out = Vec::new();
     for way in ways.take(crate::budget::get().chance_ways) {
