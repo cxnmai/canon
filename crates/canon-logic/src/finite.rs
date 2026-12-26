@@ -37,6 +37,7 @@ pub struct EnumType {
 impl Logic {
   /// Define the enumerated type `name` with the given constructors (at least one).
   pub fn new_enum(&mut self, name: &str, ctors: &[&str]) -> R<Type> {
+    self.forget();
     let n = ctors.len();
     if n == 0 {
       return shape("new_enum: an enumerated type needs at least one constructor");
@@ -179,6 +180,7 @@ impl Logic {
       })
       .collect::<R<Vec<_>>>()?;
     self.enums.insert(name.into(), EnumType { neq, ..e });
+    self.forget();
     Ok(ty)
   }
 

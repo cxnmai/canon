@@ -221,10 +221,10 @@ fn arguments_for(
         let mut premises = strict.to_vec();
         premises.extend(kept.iter().map(|&i| atoms[i].clone()));
         let th = match attacked {
-          None => l.prove_again(&premises, goal).map_err(logic_err)?,
+          None => l.prove(&premises, goal).map_err(logic_err)?,
           Some(a) => {
             premises.push(atoms[a].clone());
-            match l.prove_again(&premises, &falsum).map_err(logic_err)? {
+            match l.prove(&premises, &falsum).map_err(logic_err)? {
               Some(th) => Some(
                 l.not_intro(&l.disch(&atoms[a], &th).map_err(logic_err)?)
                   .map_err(logic_err)?,
@@ -268,11 +268,7 @@ fn arguments_for(
   for (s, th) in found {
     let mut premises = strict.to_vec();
     premises.extend(s.iter().map(|&i| atoms[i].clone()));
-    if l
-      .prove_again(&premises, &falsum)
-      .map_err(logic_err)?
-      .is_none()
-    {
+    if l.prove(&premises, &falsum).map_err(logic_err)?.is_none() {
       consistent.push((s, th));
     }
   }
@@ -570,7 +566,7 @@ pub fn assess(l: &Logic, th: &Theory, claim: &Term) -> Result<Assessment, ArgueE
         continue;
       }
       if l
-        .prove_again(&premises, &ex.statement)
+        .prove(&premises, &ex.statement)
         .map_err(logic_err)?
         .is_some()
       {
@@ -586,7 +582,7 @@ pub fn assess(l: &Logic, th: &Theory, claim: &Term) -> Result<Assessment, ArgueE
         continue;
       }
       match l
-        .prove_again(&premises, &neg(&ex.statement)?)
+        .prove(&premises, &neg(&ex.statement)?)
         .map_err(logic_err)?
       {
         Some(p) => {

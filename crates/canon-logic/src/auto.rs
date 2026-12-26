@@ -22,9 +22,10 @@
 //! instantiation.
 
 use crate::num::rhs;
+use crate::schema::{FastMap, Question};
 use crate::{Logic, LogicError, R, shape};
 use canon_kernel::{Term, Thm, Type, TypeKind, View};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// Propositional skeleton of a boolean term.
 #[derive(Clone, Debug)]
@@ -122,7 +123,7 @@ pub(crate) fn encode(p: &Prop, s: &mut varisat::Solver, vars: &[varisat::Lit]) -
 
 /// Atoms shared across the formulas of one problem.
 #[derive(Default)]
-pub(crate) struct Atoms(pub(crate) Vec<Term>, BTreeMap<Term, usize>);
+pub(crate) struct Atoms(pub(crate) Vec<Term>, FastMap<Term, usize>);
 
 impl Atoms {
   fn index(&mut self, t: &Term) -> usize {
@@ -256,7 +257,18 @@ impl Logic {
   ///
   /// What the direct search leaves open goes to the deeper one of
   /// `tableau.rs`, which opens quantifiers wherever they are.
+  ///
+  /// The answer is remembered: an audit asks for the same proof many times.
+  /// Only the very same question counts. A proof found from other premises
+  /// would do too, but it may use more of them than this search would.
   pub fn prove(&self, premises: &[Term], goal: &Term) -> R<Option<Thm>> {
+    let question = Question::new(premises, goal);
+    self
+      .proofs
+      .get(&question, || self.prove_anew(premises, goal))
+  }
+
+  fn prove_anew(&self, premises: &[Term], goal: &Term) -> R<Option<Thm>> {
     if self.nums.as_deref().is_some_and(|n| n.ready) {
       if let Some(th) = self.prove_arith(premises, goal)? {
         return Ok(Some(th));
@@ -269,25 +281,6 @@ impl Logic {
       return Ok(None);
     }
     self.search(premises, goal)
-  }
-
-  /// `prove`, for questions asked many times over: the answer is remembered.
-  /// Only the very same question counts. A proof found from other premises
-  /// would do too, but it may use more of them than this search would.
-  pub fn prove_again(&self, premises: &[Term], goal: &Term) -> R<Option<Thm>> {
-    if let Some(known) = self.proved.borrow().get(goal)
-      && let Some((_, th)) = known.iter().find(|(ps, _)| premises == ps)
-    {
-      return Ok(th.clone());
-    }
-    let th = self.prove(premises, goal)?;
-    self
-      .proved
-      .borrow_mut()
-      .entry(goal.clone())
-      .or_default()
-      .push((premises.to_vec(), th.clone()));
-    Ok(th)
   }
 
   /// The logical search: the direct one, then the deeper one.

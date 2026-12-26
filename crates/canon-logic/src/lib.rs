@@ -30,6 +30,7 @@ mod linear;
 mod num;
 mod over_numbers;
 mod rewrite;
+mod schema;
 mod tableau;
 use canon_kernel::{KernelError, Term, Theory, Thm, Type, TypeKind, View};
 use canon_syntax::{Assoc, Notation, ParseError, parse_term, parse_term_with, print_term, print_term_plain};
@@ -66,9 +67,6 @@ impl From<ParseError> for LogicError {
 
 type R<T> = Result<T, LogicError>;
 
-/// Premises, and the proof found from them if there is one.
-type Answer = (Vec<Term>, Option<Thm>);
-
 /// The bool theory: a kernel theory plus core notation and the definitional theorems.
 pub struct Logic {
   pub thy: Theory,
@@ -87,9 +85,24 @@ pub struct Logic {
   deontic: Option<Box<Deontic>>,
   /// Cells and their weights, once a file uses chances.
   chances: Option<Box<Chances>>,
-  /// What `prove_again` found: by goal, the premises and the proof.
-  proved: RefCell<BTreeMap<Term, Vec<Answer>>>,
+  /// What `prove` found.
+  proofs: schema::Memo<schema::Question, Option<Thm>>,
+  /// What `prove_arith` found.
+  number_proofs: schema::Memo<schema::Question, Option<Thm>>,
   numeric: RefCell<arith::Numeric>,
+  /// Derived rules proved once, and constants built once.
+  schemas: schema::Schemas,
+  /// `⊢ t = v` for closed arithmetic `num_eval` has computed.
+  sums: schema::Memo<Term, Thm>,
+  /// `lin_facts` of an assumption, by the statement assumed.
+  number_facts: schema::Memo<Term, Vec<Thm>>,
+  /// `Γ ⊢ F` from the facts of a certificate and their multipliers, or
+  /// `None` when its numbers are too large to write.
+  refutations: schema::Memo<linear::Certificate, Option<Thm>>,
+  /// Whether literals `clash`.
+  clashes: schema::Memo<Vec<Term>, bool>,
+  /// `⊢ t = v` for closed terms `eval` has computed.
+  values: schema::Memo<Term, Thm>,
 }
 
 /// (constant, definiens, notation to register after defining it)
@@ -122,6 +135,17 @@ enum Op {
   Infix(&'static str, u8, Assoc),
   Prefix(&'static str, u8),
   Binder(&'static str),
+}
+
+/// How many binders open the right side of the definition `c = rhs`.
+fn lambdas(definition: &Term) -> usize {
+  let mut n = 0;
+  let mut body = definition.dest_eq().map(|(_, r)| r.clone());
+  while let Some(Ok((_, inner))) = body.as_ref().and_then(|b| b.dest_abs("l")) {
+    n += 1;
+    body = Some(inner);
+  }
+  n
 }
 
 fn shape<T>(msg: &'static str) -> R<T> {
@@ -158,8 +182,15 @@ impl Logic {
       nums: None,
       deontic: None,
       chances: None,
-      proved: RefCell::default(),
+      proofs: schema::Memo::default(),
+      number_proofs: schema::Memo::default(),
       numeric: RefCell::default(),
+      schemas: schema::Schemas::default(),
+      sums: schema::Memo::default(),
+      number_facts: schema::Memo::default(),
+      refutations: schema::Memo::default(),
+      clashes: schema::Memo::default(),
+      values: schema::Memo::default(),
     };
     for (name, rhs, op) in DEFS {
       let rhs = parse_term(rhs, &l.thy, &l.nota)?;
@@ -204,6 +235,10 @@ impl Logic {
 
   /// A bool-theory constant (`T`, `and`, `not`, ...) at its declared type.
   pub fn konst(&self, name: &str) -> R<Term> {
+    self.schemas.constant(name, || self.new_konst(name))
+  }
+
+  fn new_konst(&self, name: &str) -> R<Term> {
     let ty = self
       .thy
       .const_type(name)
@@ -215,6 +250,19 @@ impl Logic {
 
   /// `⊢ l = r` to `⊢ r = l`.
   pub fn sym(&self, th: &Thm) -> R<Thm> {
+    let Some((l, r)) = th.concl().dest_eq() else {
+      return shape("sym: not an equation");
+    };
+    let flip = self.schema("sym", l.ty(), |ty| {
+      let (x, y) = (Term::free("x", ty.clone())?, Term::free("y", ty.clone())?);
+      let xy = self.derive_sym(&self.thy.assume(&Term::mk_eq(&x, &y)?)?)?; // {x = y} ⊢ y = x
+      let yx = self.derive_sym(&self.thy.assume(&Term::mk_eq(&y, &x)?)?)?; // {y = x} ⊢ x = y
+      Ok((vec![x, y], self.thy.deduct_antisym(&yx, &xy)?)) // ⊢ (x = y) = (y = x)
+    })?;
+    Ok(self.thy.eq_mp(&self.instantiate(&flip, &[l, r])?, th)?)
+  }
+
+  fn derive_sym(&self, th: &Thm) -> R<Thm> {
     let Some((l, _)) = th.concl().dest_eq() else {
       return shape("sym: not an equation");
     };
@@ -269,6 +317,31 @@ impl Logic {
 
   /// `⊢ c a1 … an = body[a1 … an]` for a defined constant instance `c`.
   pub fn unfold(&self, c: &Term, args: &[Term]) -> R<Thm> {
+    let View::Const(name, _) = c.view() else {
+      return shape("unfold: not a constant");
+    };
+    let binders = self.defs.get(&**name).map_or(0, |def| lambdas(def.concl()));
+    // Past the definition's own binders an argument could become a head whose
+    // instance is a new redex, which only the direct derivation contracts.
+    if args.is_empty() || args.len() > binders {
+      return self.derive_unfold(c, args);
+    }
+    let general = self.schemas.unfolding(c, args.len(), || {
+      let mut vars = Vec::with_capacity(args.len());
+      let mut ty = c.ty();
+      while vars.len() < args.len() {
+        let (dom, cod) = ty.dest_fun().ok_or(KernelError::NotAFunction)?;
+        vars.push(Term::free(&format!("u{}", vars.len()), dom.clone())?);
+        ty = cod;
+      }
+      let th = self.derive_unfold(c, &vars)?;
+      Ok((vars, th))
+    })?;
+    let args: Vec<&Term> = args.iter().collect();
+    self.instantiate(&general, &args)
+  }
+
+  fn derive_unfold(&self, c: &Term, args: &[Term]) -> R<Thm> {
     let View::Const(name, ty) = c.view() else {
       return shape("unfold: not a constant");
     };
@@ -317,11 +390,43 @@ impl Logic {
 
   /// `⊢ p = T` to `⊢ p`.
   pub fn eqt_elim(&self, th: &Thm) -> R<Thm> {
+    let Some((p, t)) = th.concl().dest_eq().filter(|(p, _)| p.ty().is_bool()) else {
+      return self.derive_eqt_elim(th);
+    };
+    if t != self.truth().concl() {
+      return self.derive_eqt_elim(th);
+    }
+    let drop_t = self.schema("eqt_elim", &Type::bool(), |ty| {
+      let p = Term::free("p", ty.clone())?;
+      let pt = Term::mk_eq(&p, self.truth().concl())?;
+      let to = self.derive_eqt_elim(&self.thy.assume(&pt)?)?; // {p = T} ⊢ p
+      let from = self.derive_eqt_intro(&self.thy.assume(&p)?)?; // {p} ⊢ p = T
+      Ok((vec![p], self.thy.deduct_antisym(&from, &to)?)) // ⊢ (p = T) = p
+    })?;
+    Ok(self.thy.eq_mp(&self.instantiate(&drop_t, &[p])?, th)?)
+  }
+
+  fn derive_eqt_elim(&self, th: &Thm) -> R<Thm> {
     Ok(self.thy.eq_mp(&self.sym(th)?, self.truth())?)
   }
 
   /// `Γ ⊢ p` to `Γ ⊢ p = T`.
   pub fn eqt_intro(&self, th: &Thm) -> R<Thm> {
+    let add_t = self.schema("eqt_intro", &Type::bool(), |ty| {
+      let p = Term::free("p", ty.clone())?;
+      let pt = Term::mk_eq(&p, self.truth().concl())?;
+      let to = self.derive_eqt_intro(&self.thy.assume(&p)?)?; // {p} ⊢ p = T
+      let from = self.derive_eqt_elim(&self.thy.assume(&pt)?)?; // {p = T} ⊢ p
+      Ok((vec![p], self.thy.deduct_antisym(&from, &to)?)) // ⊢ p = (p = T)
+    })?;
+    Ok(
+      self
+        .thy
+        .eq_mp(&self.instantiate(&add_t, &[th.concl()])?, th)?,
+    )
+  }
+
+  fn derive_eqt_intro(&self, th: &Thm) -> R<Thm> {
     let thy = &self.thy;
     let p = th.concl().clone();
     let th1 = thy.deduct_antisym(&thy.assume(&p)?, self.truth())?; // {p} ⊢ p = T
@@ -338,6 +443,17 @@ impl Logic {
 
   /// `⊢ p` and `⊢ q` to `⊢ p and q`.
   pub fn conj(&self, th1: &Thm, th2: &Thm) -> R<Thm> {
+    let both = self.schema("conj", &Type::bool(), |ty| {
+      let (p, q) = (Term::free("p", ty.clone())?, Term::free("q", ty.clone())?);
+      let to = self.derive_conj(&self.thy.assume(&p)?, &self.thy.assume(&q)?)?; // {p, q} ⊢ p and q
+      let from = self.derive_conjunct(&self.thy.assume(to.concl())?, false)?; // {p and q} ⊢ q
+      Ok((vec![p, q], self.thy.deduct_antisym(&from, &to)?)) // {p} ⊢ q = (p and q)
+    })?;
+    let step = self.instantiate(&both, &[th1.concl(), th2.concl()])?;
+    Ok(self.thy.eq_mp(&self.prove_hyp(th1, &step)?, th2)?)
+  }
+
+  fn derive_conj(&self, th1: &Thm, th2: &Thm) -> R<Thm> {
     let thy = &self.thy;
     let and = self.konst("and")?;
     let goal = Term::comb(&Term::comb(&and, th1.concl())?, th2.concl())?;
@@ -349,6 +465,18 @@ impl Logic {
   }
 
   fn conjunct(&self, th: &Thm, first: bool) -> R<Thm> {
+    let Some((p, q)) = Self::dest_op(th.concl(), "and") else {
+      return self.derive_conjunct(th, first);
+    };
+    let pick = self.schema(if first { "conjunct1" } else { "conjunct2" }, &Type::bool(), |ty| {
+      let (p, q) = (Term::free("p", ty.clone())?, Term::free("q", ty.clone())?);
+      let both = self.thy.assume(&self.mk_binop("and", &p, &q)?)?;
+      Ok((vec![p, q], self.derive_conjunct(&both, first)?)) // {p and q} ⊢ p (or q)
+    })?;
+    self.prove_hyp(th, &self.instantiate(&pick, &[p, q])?)
+  }
+
+  fn derive_conjunct(&self, th: &Thm, first: bool) -> R<Thm> {
     let thy = &self.thy;
     let pth = self.unfold_head(th.concl())?;
     let lam_eq = thy.eq_mp(&pth, th)?; // ⊢ (\f. f p q) = (\f. f T T)
@@ -385,6 +513,22 @@ impl Logic {
 
   /// `⊢ p => q` and `⊢ p` to `⊢ q` (modus ponens).
   pub fn mp(&self, imp: &Thm, th: &Thm) -> R<Thm> {
+    let Some((p, q)) = Self::dest_imp(imp.concl()).filter(|(p, _)| *p == th.concl()) else {
+      return self.derive_mp(imp, th);
+    };
+    let detach = self.schema("mp", &Type::bool(), |ty| {
+      let thy = &self.thy;
+      let (p, q) = (Term::free("p", ty.clone())?, Term::free("q", ty.clone())?);
+      let pq = thy.assume(&self.mk_binop("imp", &p, &q)?)?;
+      let to = self.derive_mp(&pq, &thy.assume(&p)?)?; // {p => q, p} ⊢ q
+      let from = self.derive_disch(&p, &thy.assume(&q)?)?; // {q} ⊢ p => q
+      Ok((vec![p, q], thy.deduct_antisym(&from, &to)?)) // {p} ⊢ (p => q) = q
+    })?;
+    let step = self.instantiate(&detach, &[p, q])?;
+    Ok(self.thy.eq_mp(&self.prove_hyp(th, &step)?, imp)?)
+  }
+
+  fn derive_mp(&self, imp: &Thm, th: &Thm) -> R<Thm> {
     let thy = &self.thy;
     let pth = self.unfold_head(imp.concl())?; // ⊢ (p => q) = ((p and q) = p)
     let eq = thy.eq_mp(&pth, imp)?; // ⊢ (p and q) = p
@@ -394,6 +538,22 @@ impl Logic {
 
   /// `Γ ⊢ q` to `Γ − {p} ⊢ p => q` (discharge an assumption).
   pub fn disch(&self, p: &Term, th: &Thm) -> R<Thm> {
+    if !p.ty().is_bool() {
+      return self.derive_disch(p, th);
+    }
+    let thy = &self.thy;
+    let fold = self.schema("disch", &Type::bool(), |ty| {
+      let (p, q) = (Term::free("p", ty.clone())?, Term::free("q", ty.clone())?);
+      let def = self.unfold_head(&self.mk_binop("imp", &p, &q)?)?; // ⊢ (p => q) = ((p and q) = p)
+      Ok((vec![p, q], self.sym(&def)?))
+    })?;
+    let both = self.conj(&thy.assume(p)?, th)?; // {p} ∪ Γ ⊢ p and q
+    let left = self.conjunct1(&thy.assume(both.concl())?)?; // {p and q} ⊢ p
+    let eq = thy.deduct_antisym(&both, &left)?; // Γ − {p} ⊢ (p and q) = p
+    Ok(thy.eq_mp(&self.instantiate(&fold, &[p, th.concl()])?, &eq)?)
+  }
+
+  fn derive_disch(&self, p: &Term, th: &Thm) -> R<Thm> {
     let thy = &self.thy;
     let imp = self.konst("imp")?;
     let goal = Term::comb(&Term::comb(&imp, p)?, th.concl())?;
@@ -420,6 +580,27 @@ impl Logic {
 
   /// `Γ ⊢ every x. p` to `Γ ⊢ p[t/x]`.
   pub fn spec(&self, t: &Term, th: &Thm) -> R<Thm> {
+    let Some((q, p)) = th.concl().dest_comb() else {
+      return self.derive_spec(t, th);
+    };
+    if !matches!(q.view(), View::Const(c, _) if &**c == "forall") {
+      return self.derive_spec(t, th);
+    }
+    let thy = &self.thy;
+    let at = self.schema("spec", t.ty(), |ty| {
+      let p = Term::free("p", Type::fun(ty.clone(), Type::bool())?)?;
+      let x = Term::free("x", ty.clone())?;
+      let forall = Term::constant("forall", Type::fun(p.ty().clone(), Type::bool())?)?;
+      let all = thy.assume(&Term::comb(&forall, &p)?)?;
+      let at = self.derive_spec(&x, &all)?; // {every p} ⊢ p x
+      Ok((vec![p, x], at))
+    })?;
+    let pt = self.prove_hyp(th, &self.instantiate(&at, &[p, t])?)?; // Γ ⊢ P t
+    let red = self.head_beta(pt.concl())?; // ⊢ P t = p[t/x]
+    Ok(thy.eq_mp(&red, &pt)?)
+  }
+
+  fn derive_spec(&self, t: &Term, th: &Thm) -> R<Thm> {
     let thy = &self.thy;
     let pth = self.unfold_head(th.concl())?; // ⊢ (!P) = (P = \x. T)
     let eq = thy.eq_mp(&pth, th)?; // ⊢ P = (\x. T)
@@ -451,9 +632,14 @@ impl Logic {
 
   /// Split `a => b`.
   fn dest_imp(t: &Term) -> Option<(&Term, &Term)> {
+    Self::dest_op(t, "imp")
+  }
+
+  /// Split `a op b` for the binary constant `op`.
+  fn dest_op<'t>(t: &'t Term, op: &str) -> Option<(&'t Term, &'t Term)> {
     let (f, b) = t.dest_comb()?;
-    let (imp, a) = f.dest_comb()?;
-    matches!(imp.view(), View::Const(n, _) if &**n == "imp").then_some((a, b))
+    let (head, a) = f.dest_comb()?;
+    matches!(head.view(), View::Const(n, _) if &**n == op).then_some((a, b))
   }
 
   /// Open the body of a quantified formula `c (\x. body)` with variable `v`.

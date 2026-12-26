@@ -141,6 +141,7 @@ impl Logic {
 
   /// Build `num`, `zero`, `suc`, induction and primitive recursion.
   pub fn add_numbers(&mut self) -> R<()> {
+    self.forget();
     if self.nums.is_some() {
       return Ok(());
     }
@@ -191,8 +192,8 @@ impl Logic {
     let zero_def = def(self, &mut defs, "num_zero", "num_abs ind_zero")?;
     let suc_def = def(self, &mut defs, "num_suc", "\\n : num. num_abs (ind_suc (num_rep n))")?;
     let thy = &self.thy;
-    let (absc, repc) = (self.parse("num_abs")?, self.parse("num_rep")?);
-    let succ = self.parse("num_suc")?;
+    let (absc, repc) = (self.konst("num_abs")?, self.konst("num_rep")?);
+    let succ = self.konst("num_suc")?;
     let n = Term::free("n", num.clone())?;
     let rep_n = Term::comb(&repc, &n)?;
     // ⊢ is_num (rep n)
@@ -253,7 +254,7 @@ impl Logic {
     };
     let suc_nz = {
       let sn = Term::comb(&succ, &n)?;
-      let zero = self.parse("num_zero")?;
+      let zero = self.konst("num_zero")?;
       let h = thy.assume(&Term::mk_eq(&sn, &zero)?)?;
       let rr = self.ap_term(&repc, &h)?; // rep (suc n) = rep zero
       let sz = thy.trans(&thy.trans(&self.sym(&self.spec(&n, &rep_suc)?)?, &rr)?, &rep_zero)?; // ind_suc (rep n) = ind_zero
@@ -318,6 +319,7 @@ impl Logic {
     self.add_recursion(&select_ax)?;
     self.add_arith()?;
     self.add_linear()?;
+    self.forget();
     Ok(())
   }
 
@@ -348,7 +350,7 @@ impl Logic {
     let (e, f) = (Term::free("e", a.clone())?, Term::free("f", fty)?);
     let relc = rel_def.concl().dest_eq().unwrap().0.clone();
     let recc = rec_def.concl().dest_eq().unwrap().0.clone();
-    let (zero, succ) = (self.parse("num_zero")?, self.parse("num_suc")?);
+    let (zero, succ) = (self.konst("num_zero")?, self.konst("num_suc")?);
     let nums = self.nums.as_deref().expect("built");
     let (suc_inj, suc_nz) = (nums.thm("suc_inj").clone(), nums.thm("suc_nz").clone());
     let var = |s: &str, ty: &Type| Term::free(s, ty.clone());
