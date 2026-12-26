@@ -127,6 +127,24 @@ claim gets the same note. The expectation is still met, because the claim
 does follow, but fix the premises before relying on it. `canon lint` names
 the premises that clash.
 
+## Check the premises by themselves
+
+Run `canon model FILE` to check the declared premises, even before writing a
+goal. Use `canon model --from A,B FILE` for just those premise labels plus
+built-in assumptions. Each reading is checked separately. Confidence levels
+do not weaken premises here. Goals and defeasible rules are ignored.
+
+- `consistent` means the kernel certified a model. The assignment uses
+  internal names, including cells for probability distributions.
+- `inconsistent` means Canon proved a contradiction. The listed premises
+  suffice for the proof and may include redundant premises.
+- `unknown` means neither search succeeded. The search limit is reported.
+
+Use `--json` for a `models` array with each reading's premises, verdict,
+conflicting labels (`core`), assignment and reason. Exit status is 0 if
+all readings are consistent, 1 if any are inconsistent or unknown, and
+2 for an input error.
+
 ## How sure
 
 When some premises carry a confidence (`prem Rain (90%): rain`), a proved

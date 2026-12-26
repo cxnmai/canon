@@ -233,3 +233,12 @@ fn many_departments_are_decided_quickly() {
   );
   assert!(says(&out, "X", "does not follow"), "{out}");
 }
+
+#[test]
+fn a_bound_attained_by_an_eight_cell_distribution() {
+  // At least 25% fog without rain, but equality is possible.
+  let out = run(
+    "rain: rain\nsnow: snow\nfog: fog\nprem R: chance (rain) = 60%\nprem S: chance (snow) = 85%\nprem F: chance (fog) >= chance (snow)\nrfte Excess: chance (fog and not rain) > 25%\n",
+  );
+  assert!(says(&out, "Excess", "does not follow"), "{out}");
+}

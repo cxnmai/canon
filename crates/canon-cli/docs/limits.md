@@ -298,6 +298,10 @@ a thirteenth gives an error: "chances here link 13 different statements
 through the events they share". Split the file into arguments with fewer
 linked statements, or state fewer chances.
 
+There is also a limit of 32 distinguishable cases in a group. Even within
+those limits, the search for a distribution can run out of space while
+combining inequalities. Failure to find a distribution is inconclusive.
+
 ### Readings: at most 16 combinations
 
 A goal is checked under every combination of readings of the premises above

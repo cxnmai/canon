@@ -6,7 +6,7 @@ use crate::load::{Kindof, Loaded};
 use std::fmt::Write;
 
 /// `s` as a JSON string.
-fn text(s: &str) -> String {
+pub(crate) fn text(s: &str) -> String {
   let mut out = String::from("\"");
   for c in s.chars() {
     match c {
@@ -24,7 +24,7 @@ fn text(s: &str) -> String {
   out
 }
 
-fn list(items: &[String]) -> String {
+pub(crate) fn list(items: &[String]) -> String {
   let items: Vec<String> = items.iter().map(|s| text(s)).collect();
   format!("[{}]", items.join(", "))
 }
