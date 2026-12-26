@@ -53,7 +53,7 @@ def main():
             for flags in (["--all"], ["--json"], ["--all", "--json"]):
                 print(path, *flags, flush=True)
                 result = subprocess.run([root / "target/release/canon", "check", *flags, path],
-                                        env=env, stdout=subprocess.DEVNULL)
+                                        env=env)
                 if result.returncode not in (0, 1):
                     result.check_returncode()
 
