@@ -217,7 +217,7 @@ fn a_claim_that_is_proved() {
 fn contradictory_premises_are_always_reported() {
   let src = "bool a\nbool b\nprem A: a\nprem NotA: not a\nclm B: b\n";
   let (ok, out) = plain(src);
-  assert!(ok, "{out}");
+  assert!(!ok, "{out}");
   assert!(out.contains("WARNING: premises A and NotA contradict each other"), "{out}");
   let found = lint_of(src);
   assert!(

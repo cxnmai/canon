@@ -26,7 +26,7 @@ def snippets(directory):
     """Every runnable `cn` snippet of the language docs, each in a file."""
     paths = []
     for page in sorted(Path("crates/canon-cli/docs").glob("*.md")):
-        found = re.findall(r"^```cn\n(.*?)^```$", page.read_text(), re.S | re.M)
+        found = re.findall(r"^```cn(?: inconsistent)?\n(.*?)^```$", page.read_text(), re.S | re.M)
         for i, text in enumerate(found):
             path = Path(directory) / f"{page.stem}-{i}.cn"
             path.write_text(text)

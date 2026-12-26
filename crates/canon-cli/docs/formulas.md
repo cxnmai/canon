@@ -6,7 +6,7 @@ English sentence, so you can check that it says what you meant.
 
 ## Connectives
 
-```cn
+```cn inconsistent
 'person dana: Dana
 'person -> bool citizen: is a citizen
 'person -> bool voter: votes
@@ -54,7 +54,7 @@ true.
 `every x. FORMULA` says the formula holds whatever `x` stands for.
 `some x. FORMULA` says it holds for at least one `x`.
 
-```cn
+```cn inconsistent
 'person -> bool citizen: is a citizen
 'person -> bool voter: votes
 'person -> 'person -> bool parent: is a parent of

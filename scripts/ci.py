@@ -64,7 +64,7 @@ def snippets() -> list[str]:
     """Every runnable `cn` snippet of the language docs (fragments are not files)."""
     found = []
     for page in sorted((ROOT / "crates" / "canon-cli" / "docs").glob("*.md")):
-        found += re.findall(r"^```cn\n(.*?)^```$", page.read_text(), re.S | re.M)
+        found += re.findall(r"^```cn(?: inconsistent)?\n(.*?)^```$", page.read_text(), re.S | re.M)
     return found
 
 

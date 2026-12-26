@@ -8,7 +8,6 @@ use std::process::ExitCode;
 pub const USAGE: &str = "usage: canon read FILE
        canon lint FILE
        canon check [--why] [--fix] [--questions] [--proof] [--all] [--json] FILE
-       canon model [--from A,B] [--json] FILE
        canon diff OLD NEW
        canon docs [TOPIC]
        canon help [COMMAND]
@@ -22,7 +21,6 @@ Commands:
   read FILE      what Canon understood: every statement in English
   lint FILE      problems visible without checking any goal
   check FILE     one line per goal with its verdict
-  model FILE     check whether the premises can all be true
   diff OLD NEW   what changed between two versions of an argument
   docs [TOPIC]   the Canon language: a guide and reference
   help [COMMAND] this text, or a command's options
@@ -71,6 +69,9 @@ a deduction: proved, refuted, does not follow, or unknown. Otherwise it is
 weighed: accepted, rejected, unsupported, or undecided. `canon docs verdicts`
 says what each verdict guarantees.
 
+Contradictory premises fail clm and rfte. Unknown consistency is flagged.
+With no goals, each reading of the premises must have a certified model.
+
 Options:
   --why        why each verdict: what a proof rests on, the counterexample,
                which objections decide
@@ -85,21 +86,8 @@ Options:
                With --all, includes the plain text report in `report`.
 
 Exit status: 0 when every goal meets its expectation (a `clm` holds, an
-`rfte` does not, a `qstn` always does), 1 when some goal does not, 2 when the
-file cannot be read or has an error.
-";
-
-const MODEL: &str = "canon model: look for a model of the premises
-
-Usage: canon model [--from A,B] [--json] FILE
-
-Check each reading of the selected premises, including built-in assumptions.
-Ignore goals, rules and objections. Confidence does not weaken a premise.
-A certified model establishes consistency and a proof of falsehood establishes
-inconsistency. Otherwise the result is unknown. Use --json for programs.
-
-Exit status: 0 if all readings have models, 1 for inconsistency or unknown,
-2 for input errors.
+`rfte` does not, a `qstn` always does) or the premise-only check passes,
+1 for a failed check, 2 when the file cannot be read or has an error.
 ";
 
 const DIFF: &str = "canon diff: what changed between two versions of an argument
@@ -145,7 +133,6 @@ pub fn text(command: Option<&str>) -> Option<&'static str> {
     Some("read") => Some(READ),
     Some("lint") => Some(LINT),
     Some("check") => Some(CHECK),
-    Some("model") => Some(MODEL),
     Some("diff") => Some(DIFF),
     Some("docs") => Some(DOCS),
     Some("help") => Some(OVERVIEW),

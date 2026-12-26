@@ -1,12 +1,12 @@
 //! `canon check --json`: the verdicts for a program to read. The format may
 //! change while Canon is young; it says so itself.
 
-use crate::check::{Flags, Row, rows};
+use crate::check::{Flags, Row, evaluate};
 use crate::load::{Kindof, Loaded};
 use std::fmt::Write;
 
 /// `s` as a JSON string.
-pub(crate) fn text(s: &str) -> String {
+fn text(s: &str) -> String {
   let mut out = String::from("\"");
   for c in s.chars() {
     match c {
@@ -24,7 +24,7 @@ pub(crate) fn text(s: &str) -> String {
   out
 }
 
-pub(crate) fn list(items: &[String]) -> String {
+fn list(items: &[String]) -> String {
   let items: Vec<String> = items.iter().map(|s| text(s)).collect();
   format!("[{}]", items.join(", "))
 }
@@ -45,17 +45,34 @@ pub fn check(f: &mut Loaded, path: &str, warnings: &[String], requested: Flags) 
       ..Flags::default()
     }
   };
-  let checked = rows(f, flags, None)?;
+  let checked = evaluate(f, flags)?;
   let mut goals = Vec::new();
-  let mut ok = true;
-  for (i, row) in &checked {
-    ok &= row.failed.is_none();
+  let ok = checked.ok;
+  for (i, row) in &checked.goals {
     goals.push(goal(f, *i, row));
   }
   let goals = if goals.is_empty() {
     String::new()
   } else {
     format!("\n    {}\n  ", goals.join(",\n    "))
+  };
+  let premises = if checked.premises.is_empty() {
+    String::new()
+  } else {
+    let entries: Vec<_> = checked
+      .premises
+      .iter()
+      .map(|p| {
+        format!(
+          "{{\"premises\": {}, \"consistency\": {}, \"detail\": {}, \"assignment\": {}}}",
+          list(&p.labels),
+          text(p.status.word()),
+          text(&p.detail),
+          list(&p.assignment)
+        )
+      })
+      .collect();
+    format!(",\n  \"premise_checks\": [{}]", entries.join(", "))
   };
   let report = if include_report {
     let mut plain = String::new();
@@ -68,7 +85,7 @@ pub fn check(f: &mut Loaded, path: &str, warnings: &[String], requested: Flags) 
   Ok((
     ok,
     format!(
-      "{{\n  \"format\": \"unstable\",\n  \"file\": {},\n  \"ok\": {ok},\n  \"goals\": [{goals}],\n  \"warnings\": {}{report}\n}}\n",
+      "{{\n  \"format\": \"unstable\",\n  \"file\": {},\n  \"ok\": {ok},\n  \"goals\": [{goals}]{premises},\n  \"warnings\": {}{report}\n}}\n",
       text(path),
       list(warnings)
     ),
@@ -86,6 +103,7 @@ fn goal(f: &Loaded, i: usize, row: &Row) -> String {
     ("kind", text(g.expect.keyword())),
     ("verdict", text(row.verdict)),
     ("met", row.failed.is_none().to_string()),
+    ("consistency", text(row.consistency.word())),
     ("claim", text(&row.claim)),
     ("uses", list(&row.uses)),
     ("unsourced", list(&row.unsourced)),

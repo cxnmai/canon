@@ -465,7 +465,8 @@ fn combining_individually_consistent_proofs_can_reveal_a_conflict() {
   let src = "p: the law applies\nq: damages are due\nr: costs are due\n\
    prem A: p and q\nprem B: not p and r\nclm Damages from A: q\nclm Costs from B: r\n\
    clm Award from Damages, Costs: q and r\n";
-  let (_, out) = run(src, false);
+  let (ok, out) = run(src, false);
+  assert!(!ok, "{out}");
   assert!(out.contains("premises A and B contradict each other"), "{out}");
   let mut details = String::new();
   check(
@@ -507,7 +508,8 @@ fn weighed_goals_keep_the_sources_and_conflicts_of_deductive_steps() {
    prem A: p and q \"The law applies and damages are due.\"\nprem B: not p and r\n\
    clm Damages from A: q\nclm Costs from B: r\nrule Sum: q => r \"Damages entail costs.\"\n\
    clm Award from Damages, Costs, Sum: q and r\n";
-  let (_, out) = run(src, true);
+  let (ok, out) = run(src, true);
+  assert!(!ok, "{out}");
   let award = out.split("Award ").last().unwrap();
   assert!(award.contains("premises A and B contradict each other"), "{out}");
   assert!(award.contains("Not in the source: B."), "{out}");

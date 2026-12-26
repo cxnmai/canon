@@ -141,6 +141,7 @@ qstn Child: every p. some q. above p q
 
 ```output check --why endless.cn
 Child  unknown  For every p, there is some q such that p is an ancestor of q.
+  Premise consistency unknown: no model with up to 3 thing(s).
   No proof found, and no counterexample with up to 5 thing(s).
 
 endless.cn: all expectations met.
@@ -207,6 +208,7 @@ qstn C: x = 0
 
 ```output check --why large.cn
 C  unknown  The x is 0.
+  Premise consistency unknown: no model search was possible: cannot evaluate x * y = 100000000000000000000000000000000000000000000.
   No proof found, and no counterexample search was possible: cannot evaluate x * y = 100000000000000000000000000000000000000000000.
 
 large.cn: all expectations met.
@@ -229,6 +231,7 @@ qstn C: lucky 7
 
 ```output check --why function.cn
 C  unknown  7 is a lucky number.
+  Premise consistency unknown: no model search was possible: lucky has a type the search cannot handle (a function of numbers or of functions).
   No proof found, and no counterexample search was possible: lucky has a type the search cannot handle (a function of numbers or of functions).
 
 function.cn: all expectations met.

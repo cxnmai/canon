@@ -92,10 +92,12 @@ is proved:
 
 ```output check --why example.cn
 Adult  proved  The age of Dana is at least 18.
+  Premise consistency unknown: no model with up to 3 thing(s); numbers were only tried at some values, not all.
   Follows from Age.
   Not used: Pile.
 
 Nine   proved  Applications plus 1 is 10.
+  Premise consistency unknown: no model with up to 3 thing(s); numbers were only tried at some values, not all.
   Follows from Pile.
   Not used: Age.
 

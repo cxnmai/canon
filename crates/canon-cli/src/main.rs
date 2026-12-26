@@ -6,6 +6,7 @@
 mod bounds;
 mod check;
 mod confidence;
+mod consistency;
 mod deductive;
 mod diff;
 mod docs;
@@ -15,7 +16,6 @@ mod json;
 mod lint;
 mod load;
 mod minus;
-mod model;
 mod pivots;
 mod read;
 mod say;
@@ -209,7 +209,6 @@ fn main() -> ExitCode {
     "-h" | "--help" => help::show(None),
     "help" => help::show(rest.first().map(String::as_str)),
     "docs" => docs::main(rest),
-    "model" => model::main(rest),
     "read" | "lint" | "check" => file_command(cmd, rest),
     "diff" => diff_command(rest),
     other => {
